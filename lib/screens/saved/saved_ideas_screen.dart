@@ -1,10 +1,15 @@
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import '../../core/constants/app_constants.dart';
+import '../../core/theme/app_theme.dart';
+import '../../models/community_group_model.dart';
+import '../../models/idea_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/idea_service.dart';
-import '../../models/idea_model.dart';
-import '../../core/theme/app_theme.dart';
+import '../../widgets/design_system/empty_state.dart';
+import '../../widgets/design_system/mindmesh_shell.dart';
+import '../../widgets/idea_card.dart';
 
 class SavedIdeasScreen extends StatefulWidget {
   const SavedIdeasScreen({super.key});
@@ -14,7 +19,44 @@ class SavedIdeasScreen extends StatefulWidget {
 }
 
 class _SavedIdeasScreenState extends State<SavedIdeasScreen> {
-  int _currentIndex = 3;
+  String _search = '';
+  String _selectedCategory = 'All';
+  String? _selectedCollectionId; // null = All Saved
+
+  void _showCreateCollectionDialog(String userId, IdeaService ideaService) {
+    final controller = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New Saved Collection'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Collection Name',
+            hintText: 'e.g., Capstone Ideas, AI Tools',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              if (controller.text.trim().isEmpty) return;
+              await ideaService.createSavedCollection(
+                userId,
+                controller.text.trim(),
+              );
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx);
+            },
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -22,149 +64,211 @@ class _SavedIdeasScreenState extends State<SavedIdeasScreen> {
     final ideaService = Provider.of<IdeaService>(context, listen: false);
     final user = authService.currentUser;
 
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      appBar: AppBar(
-        title: const Text('Saved Bookmarks'),
-      ),
-      body: SafeArea(
-        child: user == null || user.bookmarkedIdeaIds.isEmpty
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24.0),
+    return MindMeshShell(
+      activeRoute: '/saved',
+      pageTitle: 'Saved Ideas & Collections',
+      appBarActions: [
+        if (user != null)
+          TextButton.icon(
+            onPressed: () => _showCreateCollectionDialog(user.uid, ideaService),
+            icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+            label: const Text('New Collection'),
+          ),
+      ],
+      child: user == null
+          ? const Center(child: CircularProgressIndicator(color: AppTheme.primary))
+          : Padding(
+              padding: const EdgeInsets.all(20),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1120),
                   child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 90,
-                        height: 90,
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withOpacity(0.1),
-                          shape: BoxShape.circle,
+                      // Collections Bar
+                      StreamBuilder<List<SavedCollectionModel>>(
+                        stream: ideaService.getSavedCollectionsStream(user.uid),
+                        builder: (context, colSnap) {
+                          final collections = colSnap.data ?? [];
+                          return SizedBox(
+                            height: 40,
+                            child: ListView(
+                              scrollDirection: Axis.horizontal,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: ChoiceChip(
+                                    label: Text(
+                                        'All Saved (${user.bookmarkedIdeaIds.length})'),
+                                    selected: _selectedCollectionId == null,
+                                    selectedColor: AppTheme.primary,
+                                    labelStyle: TextStyle(
+                                      color: _selectedCollectionId == null
+                                          ? Colors.white
+                                          : AppTheme.textMain,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    onSelected: (_) => setState(
+                                        () => _selectedCollectionId = null),
+                                  ),
+                                ),
+                                ...collections.map((col) {
+                                  final selected =
+                                      _selectedCollectionId == col.id;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: ChoiceChip(
+                                      label: Text(
+                                          '${col.name} (${col.ideaIds.length})'),
+                                      selected: selected,
+                                      selectedColor: AppTheme.secondary,
+                                      labelStyle: TextStyle(
+                                        color: selected
+                                            ? Colors.white
+                                            : AppTheme.textMain,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      onSelected: (_) => setState(
+                                          () => _selectedCollectionId = col.id),
+                                    ),
+                                  );
+                                }),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Search + Category filter
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              onChanged: (v) =>
+                                  setState(() => _search = v.trim().toLowerCase()),
+                              decoration: const InputDecoration(
+                                hintText: 'Filter saved ideas...',
+                                prefixIcon: Icon(Icons.search_rounded,
+                                    color: AppTheme.primary),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          DropdownButtonHideUnderline(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              decoration: BoxDecoration(
+                                color: AppTheme.surface,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AppTheme.divider),
+                              ),
+                              child: DropdownButton<String>(
+                                value: _selectedCategory,
+                                items: [
+                                  const DropdownMenuItem(
+                                      value: 'All', child: Text('All Categories')),
+                                  ...AppConstants.categories.map((c) =>
+                                      DropdownMenuItem(value: c, child: Text(c))),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(() => _selectedCategory = v);
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+
+                      // Saved Ideas Stream
+                      Expanded(
+                        child: StreamBuilder<List<SavedCollectionModel>>(
+                          stream: ideaService.getSavedCollectionsStream(user.uid),
+                          builder: (context, colSnap) {
+                            final collections = colSnap.data ?? [];
+                            final activeCollection = _selectedCollectionId == null
+                                ? null
+                                : collections
+                                    .where((c) => c.id == _selectedCollectionId)
+                                    .firstOrNull;
+                            final allowedIds = activeCollection != null
+                                ? activeCollection.ideaIds.toSet()
+                                : user.bookmarkedIdeaIds.toSet();
+
+                            if (allowedIds.isEmpty) {
+                              return MindMeshEmptyState(
+                                icon: Icons.bookmark_border_rounded,
+                                title: 'No saved ideas here yet',
+                                subtitle:
+                                    'Bookmark ideas across Home or Explore to build your private library.',
+                                actionLabel: 'Explore Ideas',
+                                onAction: () => context.go('/explore'),
+                              );
+                            }
+
+                            return StreamBuilder<List<IdeaModel>>(
+                              stream: ideaService.getIdeasStream(limit: 60),
+                              builder: (context, ideaSnap) {
+                                if (ideaSnap.connectionState ==
+                                    ConnectionState.waiting) {
+                                  return const Center(
+                                    child: CircularProgressIndicator(
+                                        color: AppTheme.primary),
+                                  );
+                                }
+                                final filtered = (ideaSnap.data ?? [])
+                                    .where((i) => allowedIds.contains(i.id))
+                                    .where((i) =>
+                                        _selectedCategory == 'All' ||
+                                        i.category == _selectedCategory)
+                                    .where((i) =>
+                                        _search.isEmpty ||
+                                        i.title.toLowerCase().contains(_search) ||
+                                        i.description
+                                            .toLowerCase()
+                                            .contains(_search))
+                                    .toList();
+
+                                if (filtered.isEmpty) {
+                                  return const MindMeshEmptyState(
+                                    icon: Icons.filter_list_off_rounded,
+                                    title: 'No matching saved ideas',
+                                    subtitle:
+                                        'Try adjusting your search or category filter.',
+                                  );
+                                }
+
+                                return ListView.separated(
+                                  itemCount: filtered.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 14),
+                                  itemBuilder: (context, i) {
+                                    final idea = filtered[i];
+                                    return MindMeshIdeaCard(
+                                      idea: idea,
+                                      currentUserId: user.uid,
+                                      isBookmarked: true,
+                                      variant: IdeaCardVariant.compact,
+                                      onUpvote: () => ideaService.toggleUpvote(
+                                          idea.id, user.uid),
+                                      onBookmark: () => ideaService
+                                          .toggleBookmark(user.uid, idea.id),
+                                    );
+                                  },
+                                );
+                              },
+                            );
+                          },
                         ),
-                        child: const Center(child: Text('🔖', style: TextStyle(fontSize: 40))),
-                      ),
-                      const SizedBox(height: 20),
-                      const Text(
-                        'No saved ideas yet',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.textMain),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Tap the bookmark icon on any idea card to save it here for quick inspiration.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppTheme.textMuted, fontSize: 14, height: 1.4),
-                      ),
-                      const SizedBox(height: 24),
-                      ElevatedButton(
-                        onPressed: () => context.go('/explore'),
-                        style: ElevatedButton.styleFrom(
-                          minimumSize: const Size(180, 48),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        ),
-                        child: const Text('Explore Ideas'),
                       ),
                     ],
                   ),
                 ),
-              )
-            : StreamBuilder<List<IdeaModel>>(
-                stream: ideaService.getIdeasStream(),
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
-                  }
-                  final ideas = snapshot.data ?? [];
-                  final savedIdeas = ideas.where((idea) => user.bookmarkedIdeaIds.contains(idea.id)).toList();
-
-                  if (savedIdeas.isEmpty) {
-                    return const Center(child: Text('No saved ideas found.', style: TextStyle(color: AppTheme.textMuted)));
-                  }
-
-                  return ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: savedIdeas.length,
-                    itemBuilder: (context, index) {
-                      final idea = savedIdeas[index];
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.deepIndigo.withOpacity(0.06),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Material(
-                          color: Colors.transparent,
-                          borderRadius: BorderRadius.circular(20),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(20),
-                            onTap: () => context.push('/idea-detail', extra: idea),
-                            child: Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.primary.withOpacity(0.1),
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                        child: Text(idea.category, style: const TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold, fontSize: 12)),
-                                      ),
-                                      const Spacer(),
-                                      IconButton(
-                                        icon: const Icon(Icons.bookmark_rounded, color: AppTheme.primary),
-                                        onPressed: () => ideaService.toggleBookmark(user.uid, idea.id),
-                                        tooltip: 'Remove Bookmark',
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Text(idea.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: AppTheme.textMain)),
-                                  const SizedBox(height: 6),
-                                  Text(idea.description, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppTheme.textMuted, fontSize: 14)),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
               ),
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        selectedItemColor: AppTheme.primary,
-        unselectedItemColor: AppTheme.textMuted,
-        onTap: (index) {
-          setState(() {
-            _currentIndex = index;
-          });
-          if (index == 0) context.go('/home');
-          if (index == 1) context.go('/explore');
-          if (index == 2) context.go('/community');
-          if (index == 3) context.go('/saved');
-          if (index == 4) context.go('/profile');
-        },
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.home_filled), label: 'Home'),
-          BottomNavigationBarItem(icon: Icon(Icons.explore_rounded), label: 'Explore'),
-          BottomNavigationBarItem(icon: Icon(Icons.people_alt_rounded), label: 'Community'),
-          BottomNavigationBarItem(icon: Icon(Icons.bookmark_outline_rounded), label: 'Saved'),
-          BottomNavigationBarItem(icon: Icon(Icons.person_outline_rounded), label: 'Profile'),
-        ],
-      ),
+            ),
     );
   }
 }

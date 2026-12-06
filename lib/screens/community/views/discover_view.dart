@@ -1,14 +1,15 @@
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../models/social_relationship_model.dart';
+import '../../../models/user_model.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/social_service.dart';
-import '../../../models/user_model.dart';
-import '../../../models/social_relationship_model.dart';
+import '../../../widgets/design_system/empty_state.dart';
+import '../../../widgets/glass_card.dart';
 import '../../../widgets/mindmesh_avatar.dart';
 import '../../../widgets/social_buttons.dart';
-import '../../../widgets/glass_card.dart';
-import '../../../core/theme/app_theme.dart';
 
 class DiscoverView extends StatefulWidget {
   const DiscoverView({super.key});
@@ -27,109 +28,89 @@ class _DiscoverViewState extends State<DiscoverView> {
     final currentUser = authService.currentUser;
 
     if (currentUser == null) {
-      return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
+      return const Center(
+          child: CircularProgressIndicator(color: AppTheme.primary));
     }
 
-    return Column(
-      children: [
-        // Search Input
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: AppTheme.deepIndigo.withOpacity(0.04),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 960),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+              child: TextField(
+                onChanged: (val) =>
+                    setState(() => _searchQuery = val.toLowerCase().trim()),
+                decoration: InputDecoration(
+                  hintText: 'Search real anonymous creators by alias, bio, or interest...',
+                  prefixIcon: const Icon(Icons.search_rounded,
+                      color: AppTheme.primary),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => setState(() => _searchQuery = ''),
+                        )
+                      : null,
                 ),
-              ],
-            ),
-            child: TextField(
-              onChanged: (val) => setState(() => _searchQuery = val.toLowerCase().trim()),
-              decoration: InputDecoration(
-                hintText: 'Discover creators, aliases, or interests...',
-                prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.primary),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear_rounded),
-                        onPressed: () => setState(() => _searchQuery = ''),
-                      )
-                    : null,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               ),
             ),
-          ),
-        ),
+            Expanded(
+              child: StreamBuilder<List<UserModel>>(
+                stream: socialService.discoverUsersStream(currentUser.uid),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(
+                        child:
+                            CircularProgressIndicator(color: AppTheme.primary));
+                  }
 
-        // Discover Users Stream
-        Expanded(
-          child: StreamBuilder<List<UserModel>>(
-            stream: socialService.discoverUsersStream(currentUser.uid),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
-              }
+                  final allUsers = snapshot.data ?? [];
+                  final filtered = allUsers.where((u) {
+                    if (_searchQuery.isEmpty) return true;
+                    return u.anonymousAlias
+                            .toLowerCase()
+                            .contains(_searchQuery) ||
+                        u.bio.toLowerCase().contains(_searchQuery) ||
+                        u.interests.any(
+                            (i) => i.toLowerCase().contains(_searchQuery));
+                  }).toList();
 
-              final allUsers = snapshot.data ?? [];
-              final filteredUsers = allUsers.where((u) {
-                if (_searchQuery.isEmpty) return true;
-                final aliasMatch = u.anonymousAlias.toLowerCase().contains(_searchQuery);
-                final bioMatch = u.bio.toLowerCase().contains(_searchQuery);
-                final interestMatch = u.interests.any((i) => i.toLowerCase().contains(_searchQuery));
-                return aliasMatch || bioMatch || interestMatch;
-              }).toList();
+                  if (filtered.isEmpty) {
+                    return const MindMeshEmptyState(
+                      icon: Icons.person_search_outlined,
+                      title: 'No discoverable creators found',
+                      subtitle:
+                          'MindMesh never shows fake seed accounts here. As real members join and enable discovery visibility, they will appear here.',
+                    );
+                  }
 
-              if (filteredUsers.isEmpty) {
-                return Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text('🪐', style: TextStyle(fontSize: 48)),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'No creators found in discovery.',
-                        style: TextStyle(color: AppTheme.textMuted, fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Try searching for different keywords or check back later!',
-                        style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
-                      ),
-                    ],
-                  ),
-                );
-              }
-
-              return ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                itemCount: filteredUsers.length,
-                itemBuilder: (context, index) {
-                  final targetUser = filteredUsers[index];
-                  return _DiscoverUserCard(
-                    currentUser: currentUser,
-                    targetUser: targetUser,
+                  return ListView.separated(
+                    padding: const EdgeInsets.all(20),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      return _CreatorDiscoveryCard(
+                        currentUser: currentUser,
+                        targetUser: filtered[index],
+                      );
+                    },
                   );
                 },
-              );
-            },
-          ),
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
 
-class _DiscoverUserCard extends StatelessWidget {
+class _CreatorDiscoveryCard extends StatelessWidget {
   final UserModel currentUser;
   final UserModel targetUser;
 
-  const _DiscoverUserCard({
+  const _CreatorDiscoveryCard({
     required this.currentUser,
     required this.targetUser,
   });
@@ -139,14 +120,17 @@ class _DiscoverUserCard extends StatelessWidget {
     final socialService = Provider.of<SocialService>(context, listen: false);
 
     return PremiumGlassCard(
-      margin: const EdgeInsets.only(bottom: 14),
       onTap: () => context.push('/user-profile/${targetUser.uid}'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              MindMeshAvatar(seed: targetUser.avatarSeed, radius: 26, showBorder: true),
+              MindMeshAvatar(
+                seed: targetUser.avatarSeed,
+                radius: 24,
+                showBorder: true,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -154,15 +138,19 @@ class _DiscoverUserCard extends StatelessWidget {
                   children: [
                     Text(
                       targetUser.anonymousAlias,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.textMain),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                        color: AppTheme.deepIndigo,
+                      ),
                     ),
                     const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Text('${targetUser.followerCount} followers', style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                        const Text(' • ', style: TextStyle(color: AppTheme.textMuted)),
-                        Text('${targetUser.friendsCount} friends', style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                      ],
+                    Text(
+                      '${targetUser.followerCount} followers · ${targetUser.friendsCount} friends',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textMuted,
+                      ),
                     ),
                   ],
                 ),
@@ -175,7 +163,11 @@ class _DiscoverUserCard extends StatelessWidget {
               targetUser.bio,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 13, height: 1.4),
+              style: const TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 13,
+                height: 1.45,
+              ),
             ),
           ],
           if (targetUser.interests.isNotEmpty) ...[
@@ -185,82 +177,126 @@ class _DiscoverUserCard extends StatelessWidget {
               runSpacing: 4,
               children: targetUser.interests.map((interest) {
                 return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: AppTheme.primary.withOpacity(0.08),
+                    color: AppTheme.primarySoft,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Text('#$interest', style: const TextStyle(fontSize: 11, color: AppTheme.primary, fontWeight: FontWeight.w600)),
+                  child: Text(
+                    '#$interest',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 );
               }).toList(),
             ),
           ],
           const SizedBox(height: 14),
-
-          // Relationship Action Stream
-          StreamBuilder<SocialRelationType>(
-            stream: socialService.getRelationshipStatusStream(
-              currentUserId: currentUser.uid,
-              targetUserId: targetUser.uid,
-            ),
-            builder: (context, statusSnapshot) {
-              final status = statusSnapshot.data ?? SocialRelationType.none;
-              final isFollowing = status == SocialRelationType.following || status == SocialRelationType.friends;
-
-              return Row(
-                children: [
-                  FollowButton(
+          // Separate Follow stream & Friendship stream
+          Row(
+            children: [
+              StreamBuilder<bool>(
+                stream: socialService.isFollowingStream(
+                  currentUser.uid,
+                  targetUser.uid,
+                ),
+                builder: (context, followSnap) {
+                  final isFollowing = followSnap.data ?? false;
+                  return FollowButton(
                     isFollowing: isFollowing,
                     isCompact: true,
                     onPressed: () async {
-                      if (isFollowing) {
-                        await socialService.unfollowUser(
-                          currentUserId: currentUser.uid,
-                          targetUserId: targetUser.uid,
-                        );
-                      } else {
-                        await socialService.followUser(
-                          currentUserId: currentUser.uid,
-                          currentUserAlias: currentUser.anonymousAlias,
-                          currentUserAvatarSeed: currentUser.avatarSeed,
-                          targetUserId: targetUser.uid,
-                          targetUserAlias: targetUser.anonymousAlias,
-                          targetUserAvatarSeed: targetUser.avatarSeed,
+                      try {
+                        if (isFollowing) {
+                          await socialService.unfollowUser(
+                            currentUserId: currentUser.uid,
+                            targetUserId: targetUser.uid,
+                          );
+                        } else {
+                          await socialService.followUser(
+                            currentUserId: currentUser.uid,
+                            currentUserAlias: currentUser.anonymousAlias,
+                            currentUserAvatarSeed: currentUser.avatarSeed,
+                            targetUserId: targetUser.uid,
+                            targetUserAlias: targetUser.anonymousAlias,
+                            targetUserAvatarSeed: targetUser.avatarSeed,
+                          );
+                        }
+                      } catch (e) {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                              content: Text('Follow failed: $e'),
+                              backgroundColor: AppTheme.error),
                         );
                       }
                     },
+                  );
+                },
+              ),
+              const SizedBox(width: 10),
+              if (targetUser.allowFriendRequests)
+                StreamBuilder<SocialRelationType>(
+                  stream: socialService.getRelationshipStatusStream(
+                    currentUserId: currentUser.uid,
+                    targetUserId: targetUser.uid,
                   ),
-                  const SizedBox(width: 10),
-                  FriendRequestButton(
-                    relationType: status,
-                    onAddFriend: () async {
-                      await socialService.sendFriendRequest(
-                        currentUserId: currentUser.uid,
-                        currentUserAlias: currentUser.anonymousAlias,
-                        currentUserAvatarSeed: currentUser.avatarSeed,
-                        targetUserId: targetUser.uid,
-                        targetUserAlias: targetUser.anonymousAlias,
-                        targetUserAvatarSeed: targetUser.avatarSeed,
-                      );
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Friend request sent! 🤝'), duration: Duration(seconds: 2)),
-                      );
-                    },
-                    onAcceptRequest: () async {
-                      await socialService.acceptFriendRequest(
-                        currentUserId: currentUser.uid,
-                        currentUserAlias: currentUser.anonymousAlias,
-                        currentUserAvatarSeed: currentUser.avatarSeed,
-                        senderId: targetUser.uid,
-                        senderAlias: targetUser.anonymousAlias,
-                        senderAvatarSeed: targetUser.avatarSeed,
-                      );
-                    },
-                  ),
-                ],
-              );
-            },
+                  builder: (context, relSnap) {
+                    final status = relSnap.data ?? SocialRelationType.none;
+                    return FriendRequestButton(
+                      relationType: status,
+                      onAddFriend: () async {
+                        try {
+                          await socialService.sendFriendRequest(
+                            currentUserId: currentUser.uid,
+                            currentUserAlias: currentUser.anonymousAlias,
+                            currentUserAvatarSeed: currentUser.avatarSeed,
+                            targetUserId: targetUser.uid,
+                            targetUserAlias: targetUser.anonymousAlias,
+                            targetUserAvatarSeed: targetUser.avatarSeed,
+                          );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text('Friend request sent.')),
+                          );
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                                content: Text('Request failed: $e'),
+                                backgroundColor: AppTheme.error),
+                          );
+                        }
+                      },
+                      onCancelRequest: () async {
+                        await socialService.cancelOutgoingFriendRequest(
+                          currentUserId: currentUser.uid,
+                          targetUserId: targetUser.uid,
+                        );
+                      },
+                      onAcceptRequest: () async {
+                        await socialService.acceptFriendRequest(
+                          currentUserId: currentUser.uid,
+                          currentUserAlias: currentUser.anonymousAlias,
+                          currentUserAvatarSeed: currentUser.avatarSeed,
+                          senderId: targetUser.uid,
+                          senderAlias: targetUser.anonymousAlias,
+                          senderAvatarSeed: targetUser.avatarSeed,
+                        );
+                      },
+                      onMessageFriend: () => context.push(
+                        '/chat/${targetUser.uid}',
+                        extra: {'targetUserAlias': targetUser.anonymousAlias},
+                      ),
+                    );
+                  },
+                ),
+            ],
           ),
         ],
       ),

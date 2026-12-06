@@ -1,133 +1,165 @@
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import '../../core/theme/app_theme.dart';
+import '../../models/notification_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/social_service.dart';
-import '../../models/notification_model.dart';
-import '../../widgets/mindmesh_avatar.dart';
+import '../../widgets/design_system/empty_state.dart';
 import '../../widgets/glass_card.dart';
-import '../../core/theme/app_theme.dart';
 
 class NotificationsScreen extends StatelessWidget {
   const NotificationsScreen({super.key});
 
+  IconData _iconForType(String type) {
+    switch (type) {
+      case 'follower':
+        return Icons.person_add_alt_1_outlined;
+      case 'friend_request':
+      case 'friend_accept':
+        return Icons.handshake_outlined;
+      case 'comment':
+        return Icons.chat_bubble_outline_rounded;
+      case 'upvote':
+        return Icons.thumb_up_outlined;
+      case 'achievement':
+        return Icons.emoji_events_outlined;
+      default:
+        return Icons.notifications_outlined;
+    }
+  }
+
+  void _handleDeepLink(BuildContext context, NotificationModel n) {
+    if (n.type == 'friend_request') {
+      context.go('/community', extra: 4);
+    } else if (n.type == 'follower' || n.type == 'friend_accept') {
+      if (n.targetId != null && n.targetId!.isNotEmpty) {
+        context.push('/user-profile/${n.targetId}');
+      }
+    } else if (n.type == 'comment' || n.type == 'upvote') {
+      context.go('/home');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final authService = Provider.of<AuthService>(context);
-    final socialService = Provider.of<SocialService>(context, listen: false);
-    final currentUser = authService.currentUser;
-
-    if (currentUser == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Notifications')),
-        body: const Center(child: CircularProgressIndicator(color: AppTheme.primary)),
-      );
-    }
+    final auth = Provider.of<AuthService>(context);
+    final social = Provider.of<SocialService>(context, listen: false);
+    final user = auth.currentUser;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
-        title: const Text('Social Activity & Notifications'),
+        title: const Text('Notifications'),
         actions: [
-          TextButton(
-            onPressed: () async {
-              await socialService.markAllNotificationsAsRead(currentUser.uid);
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('All notifications marked as read! ✔️')),
-              );
-            },
-            child: const Text('Mark all read', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
+          if (user != null)
+            TextButton.icon(
+              onPressed: () => social.markAllNotificationsAsRead(user.uid),
+              icon: const Icon(Icons.done_all_rounded, size: 17),
+              label: const Text('Mark All Read'),
+            ),
+          const SizedBox(width: 8),
         ],
       ),
-      body: StreamBuilder<List<NotificationModel>>(
-        stream: socialService.getNotificationsStream(currentUser.uid),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
-          }
+      body: user == null
+          ? const Center(
+              child: CircularProgressIndicator(color: AppTheme.primary))
+          : StreamBuilder<List<NotificationModel>>(
+              stream: social.getNotificationsStream(user.uid),
+              builder: (context, snap) {
+                if (snap.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: AppTheme.primary),
+                  );
+                }
+                final items = snap.data ?? [];
+                if (items.isEmpty) {
+                  return const MindMeshEmptyState(
+                    icon: Icons.notifications_none_rounded,
+                    title: 'All caught up',
+                    subtitle:
+                        'New followers, friend requests, comments, and achievements will appear here.',
+                  );
+                }
 
-          final notifications = snapshot.data ?? [];
-
-          if (notifications.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text('🔔', style: TextStyle(fontSize: 48)),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'No social notifications yet',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'When people follow you, send friend requests, or comment on your ideas, you will see them here!',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          return ListView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            itemCount: notifications.length,
-            itemBuilder: (context, index) {
-              final notif = notifications[index];
-              final isUnread = !notif.isRead;
-
-              return PremiumGlassCard(
-                margin: const EdgeInsets.only(bottom: 10),
-                backgroundColor: isUnread ? AppTheme.primary.withOpacity(0.04) : Colors.white,
-                onTap: () async {
-                  await socialService.markNotificationAsRead(notif.id);
-                  if (!context.mounted) return;
-
-                  if (notif.type == 'follower' || notif.type == 'friend_request' || notif.type == 'friend_accept') {
-                    if (notif.senderId != null) {
-                      context.push('/user-profile/${notif.senderId}');
-                    } else {
-                      context.push('/community');
-                    }
-                  }
-                },
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (notif.senderAvatarSeed != null)
-                      MindMeshAvatar(seed: notif.senderAvatarSeed!, radius: 22, showBadge: true, badgeEmoji: _getBadgeEmoji(notif.type))
-                    else
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withOpacity(0.1),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Center(child: Text(_getBadgeEmoji(notif.type), style: const TextStyle(fontSize: 20))),
-                      ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 820),
+                    child: ListView.separated(
+                      padding: const EdgeInsets.all(20),
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (context, i) {
+                        final n = items[i];
+                        return PremiumGlassCard(
+                          backgroundColor: n.isRead
+                              ? AppTheme.surface
+                              : AppTheme.primarySoft.withValues(alpha: 0.45),
+                          onTap: () async {
+                            if (!n.isRead) {
+                              await social.markNotificationAsRead(n.id);
+                            }
+                            if (!context.mounted) return;
+                            _handleDeepLink(context, n);
+                          },
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: Text(
-                                  notif.title,
-                                  style: TextStyle(
-                                    fontWeight: isUnread ? FontWeight.bold : FontWeight.w600,
-                                    fontSize: 14,
-                                    color: AppTheme.textMain,
-                                  ),
+                              Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: AppTheme.primarySoft,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Icon(
+                                  _iconForType(n.type),
+                                  color: AppTheme.primary,
+                                  size: 20,
                                 ),
                               ),
-                              if (isUnread)
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            n.title,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14.5,
+                                              color: AppTheme.deepIndigo,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          DateFormat('MMM d · HH:mm')
+                                              .format(n.createdAt),
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: AppTheme.textSubtle,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      n.body,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        color: AppTheme.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (!n.isRead)
                                 Container(
+                                  margin: const EdgeInsets.only(left: 8, top: 6),
                                   width: 8,
                                   height: 8,
                                   decoration: const BoxDecoration(
@@ -137,51 +169,13 @@ class NotificationsScreen extends StatelessWidget {
                                 ),
                             ],
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            notif.body,
-                            style: const TextStyle(color: AppTheme.textMuted, fontSize: 13, height: 1.3),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            _formatTime(notif.createdAt),
-                            style: TextStyle(color: AppTheme.textMuted.withOpacity(0.7), fontSize: 11),
-                          ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
-                  ],
-                ),
-              );
-            },
-          );
-        },
-      ),
+                  ),
+                );
+              },
+            ),
     );
-  }
-
-  static String _getBadgeEmoji(String type) {
-    switch (type) {
-      case 'follower':
-        return '✨';
-      case 'friend_request':
-        return '🤝';
-      case 'friend_accept':
-        return '🎉';
-      case 'comment':
-        return '💬';
-      case 'upvote':
-        return '👍';
-      default:
-        return '🔔';
-    }
-  }
-
-  static String _formatTime(DateTime date) {
-    final diff = DateTime.now().difference(date);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${diff.inDays}d ago';
   }
 }

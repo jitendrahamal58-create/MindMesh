@@ -1,8 +1,11 @@
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
-import '../../services/auth_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../services/auth_service.dart';
+import '../../widgets/design_system/mindmesh_logo.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/network_illustration.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -17,31 +20,51 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
+  bool _isAnonLoading = false;
   String? _errorMessage;
 
   Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
-
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
-
     try {
       final authService = Provider.of<AuthService>(context, listen: false);
-      await authService.signIn(_emailController.text.trim(), _passwordController.text.trim());
+      await authService.signIn(
+        _emailController.text.trim(),
+        _passwordController.text,
+      );
       if (!mounted) return;
       context.go('/home');
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.toString().replaceAll(RegExp(r'\[.*?\]\s*'), '');
       });
     } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _signInAnonymously() async {
+    setState(() {
+      _isAnonLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final authService = Provider.of<AuthService>(context, listen: false);
+      await authService.signInAnonymously();
+      if (!mounted) return;
+      context.go('/home');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage =
+            'Anonymous sign-in failed. Ensure Anonymous Auth is enabled in Firebase Console: ${e.toString().replaceAll(RegExp(r'\[.*?\]\s*'), '')}';
+      });
+    } finally {
+      if (mounted) setState(() => _isAnonLoading = false);
     }
   }
 
@@ -56,110 +79,68 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final isDesktop = constraints.maxWidth >= 900;
+          final formCard = ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
             child: Form(
               key: _formKey,
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Stunning Gradient Header Card
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [AppTheme.primary, AppTheme.deepIndigo],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(28),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppTheme.primary.withValues(alpha: 0.35),
-                          blurRadius: 20,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 72,
-                          height: 72,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.15),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Center(
-                            child: Text('🧠', style: TextStyle(fontSize: 36)),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'Welcome Back',
-                          style: TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Sign in to continue brainstorming anonymously',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.85),
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
+                  if (!isDesktop) ...[
+                    const Center(child: MindMeshLogo(size: 40)),
+                    const SizedBox(height: 22),
+                  ],
+                  const Text(
+                    'Welcome back',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.deepIndigo,
+                      letterSpacing: -0.5,
                     ),
                   ),
-                  const SizedBox(height: 32),
-
-                  // Error Banner
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Sign in privately. Your public identity remains strictly anonymous.',
+                    style: TextStyle(fontSize: 13.5, color: AppTheme.textMuted),
+                  ),
+                  const SizedBox(height: 22),
                   if (_errorMessage != null) ...[
                     Container(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(13),
                       decoration: BoxDecoration(
-                        color: AppTheme.error.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppTheme.error.withValues(alpha: 0.3)),
+                        color: AppTheme.errorSoft,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AppTheme.error.withValues(alpha: 0.35),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                          const Icon(Icons.error_outline_rounded,
+                              color: AppTheme.error, size: 19),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               _errorMessage!,
-                              style: const TextStyle(color: AppTheme.error, fontSize: 13, fontWeight: FontWeight.w500),
+                              style: const TextStyle(
+                                color: AppTheme.error,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
                   ],
-
-                  // Form Card Container
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppTheme.deepIndigo.withValues(alpha: 0.06),
-                          blurRadius: 15,
-                          offset: const Offset(0, 5),
-                        ),
-                      ],
-                    ),
+                  PremiumGlassCard(
+                    padding: const EdgeInsets.all(22),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -167,106 +148,93 @@ class _LoginScreenState extends State<LoginScreen> {
                           controller: _emailController,
                           keyboardType: TextInputType.emailAddress,
                           decoration: const InputDecoration(
-                            labelText: 'Email Address',
-                            prefixIcon: Icon(Icons.email_outlined, color: AppTheme.primary),
+                            labelText: 'Email Address (Private)',
+                            prefixIcon: Icon(Icons.email_outlined,
+                                color: AppTheme.primary),
                           ),
-                          validator: (value) {
-                            if (value == null || value.isEmpty || !value.contains('@')) {
-                              return 'Please enter a valid email address';
-                            }
-                            return null;
-                          },
+                          validator: (v) =>
+                              (v == null || !v.contains('@'))
+                                  ? 'Enter a valid email address'
+                                  : null,
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
                         TextFormField(
                           controller: _passwordController,
                           obscureText: _obscurePassword,
                           decoration: InputDecoration(
                             labelText: 'Password',
-                            prefixIcon: const Icon(Icons.lock_outline, color: AppTheme.primary),
+                            prefixIcon: const Icon(Icons.lock_outline_rounded,
+                                color: AppTheme.primary),
                             suffixIcon: IconButton(
                               icon: Icon(
-                                _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
                                 color: AppTheme.textMuted,
                               ),
-                              onPressed: () {
-                                setState(() {
-                                  _obscurePassword = !_obscurePassword;
-                                });
-                              },
+                              onPressed: () => setState(
+                                  () => _obscurePassword = !_obscurePassword),
                             ),
                           ),
-                          validator: (value) {
-                            if (value == null || value.length < 6) {
-                              return 'Password must be at least 6 characters';
-                            }
-                            return null;
-                          },
+                          validator: (v) => (v == null || v.length < 6)
+                              ? 'Password must be at least 6 characters'
+                              : null,
+                          onFieldSubmitted: (_) => _login(),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 6),
                         Align(
                           alignment: Alignment.centerRight,
                           child: TextButton(
                             onPressed: () => context.push('/forgot-password'),
-                            child: const Text(
-                              'Forgot Password?',
-                              style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w600, fontSize: 13),
-                            ),
+                            child: const Text('Forgot Password?'),
                           ),
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 12),
                         ElevatedButton(
                           onPressed: _isLoading ? null : _login,
-                          style: ElevatedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            elevation: 4,
-                            shadowColor: AppTheme.primary.withValues(alpha: 0.4),
-                          ),
                           child: _isLoading
                               ? const SizedBox(
-                                  width: 24,
-                                  height: 24,
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
                                 )
-                              : const Text('Sign In', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                              : const Text('Sign In'),
                         ),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 12),
                         OutlinedButton.icon(
-                          onPressed: () => context.go('/home'),
-                          icon: const Text('🥷', style: TextStyle(fontSize: 16)),
-                          label: const Text(
-                            'Continue as Anonymous Guest',
-                            style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            side: const BorderSide(color: AppTheme.primary, width: 1.5),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
+                          onPressed: _isAnonLoading ? null : _signInAnonymously,
+                          icon: _isAnonLoading
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppTheme.primary,
+                                  ),
+                                )
+                              : const Icon(Icons.shield_outlined,
+                                  size: 18, color: AppTheme.secondary),
+                          label: const Text('Continue Anonymously (Firebase Auth)'),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 28),
-
-                  // Register Footer
+                  const SizedBox(height: 20),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text("Don't have an account? ", style: TextStyle(color: AppTheme.textMuted)),
-                      GestureDetector(
-                        onTap: () => context.go('/register'),
+                      const Text(
+                        "New to MindMesh? ",
+                        style: TextStyle(color: AppTheme.textMuted),
+                      ),
+                      TextButton(
+                        onPressed: () => context.go('/register'),
                         child: const Text(
-                          'Register Now',
-                          style: TextStyle(
-                            color: AppTheme.primary,
-                            fontWeight: FontWeight.bold,
-                          ),
+                          'Create Account',
+                          style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ],
@@ -274,8 +242,77 @@ class _LoginScreenState extends State<LoginScreen> {
                 ],
               ),
             ),
-          ),
-        ),
+          );
+
+          if (!isDesktop) {
+            return SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: formCard,
+                ),
+              ),
+            );
+          }
+
+          return Row(
+            children: [
+              // Left Brand Showcase Panel
+              Expanded(
+                flex: 5,
+                child: Container(
+                  decoration: BoxDecoration(gradient: AppTheme.heroGradient),
+                  child: Stack(
+                    children: [
+                      const Positioned.fill(
+                        child: MindMeshNetworkGraphic(height: 680),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(48),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const MindMeshLogo(size: 42, lightText: true),
+                            const Spacer(),
+                            const Text(
+                              'Every idea deserves\na place to grow.',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 38,
+                                fontWeight: FontWeight.w800,
+                                height: 1.15,
+                                letterSpacing: -0.8,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              'Share concepts anonymously, map connected thoughts in Idea Universe, and refine breakthroughs with AI Co-Pilot.',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.82),
+                                fontSize: 15,
+                                height: 1.55,
+                              ),
+                            ),
+                            const SizedBox(height: 32),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 6,
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(40),
+                    child: formCard,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

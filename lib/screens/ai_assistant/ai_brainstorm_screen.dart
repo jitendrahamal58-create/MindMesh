@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
-import '../../services/gemini_service.dart';
+import '../../core/theme/app_theme.dart';
 import '../../services/ai_chat_service.dart';
 import '../../services/auth_service.dart';
-import '../../core/theme/app_theme.dart';
+import '../../services/gemini_service.dart';
+import '../../widgets/design_system/mindmesh_shell.dart';
 
 class AiBrainstormScreen extends StatefulWidget {
   const AiBrainstormScreen({super.key});
@@ -15,77 +16,187 @@ class AiBrainstormScreen extends StatefulWidget {
 
 class _AiBrainstormScreenState extends State<AiBrainstormScreen> {
   final _promptController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  final AiChatService _aiChatService = AiChatService();
+  final _historySearchController = TextEditingController();
+  final _scrollController = ScrollController();
+  final _aiChatService = AiChatService();
 
   final List<Map<String, String>> _messages = [];
   String _selectedMode = 'general';
   String? _activeConversationId;
+  String _historyQuery = '';
   bool _isLoading = false;
+  String? _lastError;
+  String? _lastFailedPrompt;
 
-  final Map<String, Map<String, dynamic>> _modes = {
-    'general': {'label': 'General Chat', 'icon': '💬', 'color': AppTheme.primary},
-    'generate': {'label': 'Generate Ideas', 'icon': '💡', 'color': Color(0xFFF59E0B)},
-    'improve': {'label': 'Improve Idea', 'icon': '🔧', 'color': AppTheme.secondary},
-    'project': {'label': 'Project Plan', 'icon': '🚀', 'color': Color(0xFF8B5CF6)},
-    'challenge': {'label': 'Challenge Thinking', 'icon': '🛡️', 'color': Color(0xFFEF4444)},
+  static const Map<String, Map<String, dynamic>> _modes = {
+    'general': {
+      'label': 'General Chat',
+      'icon': Icons.chat_bubble_outline_rounded,
+      'color': AppTheme.primary,
+    },
+    'generate': {
+      'label': 'Generate Ideas',
+      'icon': Icons.lightbulb_outline_rounded,
+      'color': Color(0xFFD97706),
+    },
+    'improve': {
+      'label': 'Improve Idea',
+      'icon': Icons.tune_rounded,
+      'color': AppTheme.secondary,
+    },
+    'project': {
+      'label': 'Project Plan',
+      'icon': Icons.rocket_launch_outlined,
+      'color': Color(0xFF7C3AED),
+    },
+    'challenge': {
+      'label': 'Challenge Thinking',
+      'icon': Icons.gpp_maybe_outlined,
+      'color': AppTheme.error,
+    },
+    'copilot': {
+      'label': 'AI Idea Co-Pilot',
+      'icon': Icons.auto_awesome_rounded,
+      'color': AppTheme.deepIndigo,
+    },
+    'builder': {
+      'label': 'Project Builder',
+      'icon': Icons.architecture_rounded,
+      'color': Color(0xFF0EA5E9),
+    },
   };
 
-  final List<String> _suggestedPrompts = [
-    'How can I improve this idea?',
-    'What are the potential risks?',
-    'Turn this into a project plan.',
-    'Give me another creative angle.',
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _initConversation();
-  }
-
-  Future<void> _initConversation() async {
-    final authService = Provider.of<AuthService>(context, listen: false);
-    final user = authService.currentUser;
-    if (user != null) {
-      _activeConversationId = await _aiChatService.createConversation(user.uid, 'Brainstorm Session');
+  List<String> get _suggestedPrompts {
+    switch (_selectedMode) {
+      case 'generate':
+        return [
+          'Generate 3 AI ideas for university student productivity.',
+          'Invent a zero-waste campus service under a small budget.',
+          'Suggest a social platform feature that encourages honest peer feedback.',
+        ];
+      case 'copilot':
+        return [
+          'Evaluate feasibility, risks, and target users for an anonymous peer-review app.',
+          'Suggest 3 alternative business models and a 90-day roadmap.',
+        ];
+      case 'builder':
+        return [
+          'Generate full project objectives, requirements, architecture, and milestones for my idea.',
+          'Break down risks, resources, and expected outcomes for a Flutter + Firebase MVP.',
+        ];
+      case 'challenge':
+        return [
+          'What are the biggest blind spots and failure modes of this concept?',
+          'Challenge my assumptions about user retention in anonymous networks.',
+        ];
+      default:
+        return [
+          'How can I make this idea more unique?',
+          'Turn this concept into a phased capstone plan.',
+          'Who is the ideal early-adopter audience?',
+        ];
     }
   }
 
-  Future<void> _sendMessage(String text) async {
-    if (text.trim().isEmpty) return;
+  Future<void> _ensureConversation(String firstPrompt) async {
+    if (_activeConversationId != null) return;
+    final user = Provider.of<AuthService>(context, listen: false).currentUser;
+    if (user == null) return;
+    final title = firstPrompt.length > 44
+        ? '${firstPrompt.substring(0, 44)}...'
+        : firstPrompt;
+    _activeConversationId = await _aiChatService.createConversation(
+      user.uid,
+      title,
+      mode: _selectedMode,
+    );
+  }
 
-    final userMessage = text.trim();
+  Future<void> _sendMessage(String text, {bool isRegenerate = false}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _isLoading) return;
+
+    final user = Provider.of<AuthService>(context, listen: false).currentUser;
+    final historyBefore = List<Map<String, String>>.from(_messages);
+
     setState(() {
-      _messages.add({'role': 'user', 'text': userMessage});
+      if (!isRegenerate) {
+        _messages.add({'role': 'user', 'text': trimmed});
+      }
       _isLoading = true;
+      _lastError = null;
+      _lastFailedPrompt = null;
     });
     _promptController.clear();
     _scrollToBottom();
 
-    final authService = Provider.of<AuthService>(context, listen: false);
-    final user = authService.currentUser;
-
-    if (user != null && _activeConversationId != null) {
-      await _aiChatService.saveMessage(user.uid, _activeConversationId!, 'user', userMessage);
+    if (user != null && !isRegenerate) {
+      await _ensureConversation(trimmed);
+      if (_activeConversationId != null) {
+        await _aiChatService.saveMessage(
+          user.uid,
+          _activeConversationId!,
+          'user',
+          trimmed,
+          titleIfFirst: _messages.length == 1 ? trimmed : null,
+        );
+      }
     }
 
-    final response = await GeminiService.generateBrainstormResponse(
-      history: _messages.sublist(0, _messages.length - 1),
-      currentPrompt: userMessage,
+    final result = await GeminiService.generateBrainstormResult(
+      history: historyBefore,
+      currentPrompt: trimmed,
       mode: _selectedMode,
     );
 
     if (!mounted) return;
+    if (result.hasError) {
+      setState(() {
+        _isLoading = false;
+        _lastError = result.errorMessage;
+        _lastFailedPrompt = trimmed;
+      });
+      return;
+    }
+
     setState(() {
-      _messages.add({'role': 'model', 'text': response});
+      _messages.add({'role': 'model', 'text': result.text});
       _isLoading = false;
     });
     _scrollToBottom();
 
     if (user != null && _activeConversationId != null) {
-      await _aiChatService.saveMessage(user.uid, _activeConversationId!, 'model', response);
+      await _aiChatService.saveMessage(
+        user.uid,
+        _activeConversationId!,
+        'model',
+        result.text,
+      );
     }
+  }
+
+  void _regenerateLast() {
+    if (_messages.isEmpty || _isLoading) return;
+    if (_messages.last['role'] == 'model') {
+      _messages.removeLast();
+    }
+    final lastUser = _messages.lastWhere(
+      (m) => m['role'] == 'user',
+      orElse: () => {},
+    );
+    final prompt = lastUser['text'];
+    if (prompt != null && prompt.isNotEmpty) {
+      _sendMessage(prompt, isRegenerate: true);
+    }
+  }
+
+  void _startNewConversation() {
+    setState(() {
+      _activeConversationId = null;
+      _messages.clear();
+      _lastError = null;
+      _lastFailedPrompt = null;
+    });
   }
 
   void _scrollToBottom() {
@@ -93,7 +204,7 @@ class _AiBrainstormScreenState extends State<AiBrainstormScreen> {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
+          duration: const Duration(milliseconds: 260),
           curve: Curves.easeOut,
         );
       }
@@ -103,355 +214,475 @@ class _AiBrainstormScreenState extends State<AiBrainstormScreen> {
   @override
   void dispose() {
     _promptController.dispose();
+    _historySearchController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      appBar: AppBar(
-        title: Row(
-          children: [
-            const Text('🤖 ', style: TextStyle(fontSize: 20)),
-            const Text('MindMesh AI'),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: AppTheme.success.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Text('Online', style: TextStyle(color: AppTheme.success, fontSize: 10, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'New Conversation',
-            onPressed: () async {
-              setState(() {
-                _messages.clear();
-              });
-              await _initConversation();
-            },
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // Unique AI Mode Selector Cards
-          Container(
-            height: 64,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: _modes.entries.map((entry) {
-                final isSelected = _selectedMode == entry.key;
-                final modeData = entry.value;
-                final color = modeData['color'] as Color;
+    final user = Provider.of<AuthService>(context).currentUser;
 
-                return Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: Material(
-                    color: isSelected ? color : Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    elevation: isSelected ? 4 : 1,
-                    shadowColor: color.withOpacity(0.4),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () {
-                        setState(() {
-                          _selectedMode = entry.key;
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    return MindMeshShell(
+      activeRoute: '/ai-assistant',
+      pageTitle: 'MindMesh AI Studio',
+      appBarActions: [
+        Container(
+          margin: const EdgeInsets.only(right: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: GeminiService.isBackendConfigured
+                ? AppTheme.secondarySoft
+                : AppTheme.warningSoft,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            GeminiService.isBackendConfigured
+                ? 'Gemini Proxy Connected'
+                : 'Backend Proxy Required',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: GeminiService.isBackendConfigured
+                  ? const Color(0xFF0F766E)
+                  : AppTheme.warning,
+            ),
+          ),
+        ),
+        TextButton.icon(
+          onPressed: _startNewConversation,
+          icon: const Icon(Icons.add_comment_outlined, size: 17),
+          label: const Text('New Chat'),
+        ),
+      ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final showHistorySidebar = constraints.maxWidth >= 900 && user != null;
+          return Row(
+            children: [
+              if (showHistorySidebar)
+                Container(
+                  width: 260,
+                  decoration: const BoxDecoration(
+                    color: AppTheme.surface,
+                    border: Border(right: BorderSide(color: AppTheme.divider)),
+                  ),
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: TextField(
+                          controller: _historySearchController,
+                          onChanged: (v) => setState(
+                              () => _historyQuery = v.trim().toLowerCase()),
+                          decoration: const InputDecoration(
+                            hintText: 'Search sessions...',
+                            prefixIcon: Icon(Icons.search_rounded, size: 18),
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: StreamBuilder<List<AiConversationSummary>>(
+                          stream:
+                              _aiChatService.getConversationsStream(user.uid),
+                          builder: (context, snap) {
+                            final convs = (snap.data ?? [])
+                                .where((c) =>
+                                    _historyQuery.isEmpty ||
+                                    c.title
+                                        .toLowerCase()
+                                        .contains(_historyQuery))
+                                .toList();
+                            if (convs.isEmpty) {
+                              return const Center(
+                                child: Padding(
+                                  padding: EdgeInsets.all(16),
+                                  child: Text(
+                                    'No saved AI sessions yet.',
+                                    style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: AppTheme.textSubtle),
+                                  ),
+                                ),
+                              );
+                            }
+                            return ListView.builder(
+                              itemCount: convs.length,
+                              itemBuilder: (context, i) {
+                                final c = convs[i];
+                                final active = _activeConversationId == c.id;
+                                return ListTile(
+                                  dense: true,
+                                  selected: active,
+                                  selectedTileColor: AppTheme.primarySoft,
+                                  title: Text(
+                                    c.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    c.lastMessage,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  trailing: IconButton(
+                                    icon: const Icon(Icons.delete_outline,
+                                        size: 16),
+                                    onPressed: () {
+                                      _aiChatService.deleteConversation(
+                                          user.uid, c.id);
+                                      if (active) _startNewConversation();
+                                    },
+                                  ),
+                                  onTap: () async {
+                                    final msgs = await _aiChatService
+                                        .getMessagesStream(user.uid, c.id)
+                                        .first;
+                                    if (!mounted) return;
+                                    setState(() {
+                                      _activeConversationId = c.id;
+                                      _selectedMode = _modes.containsKey(c.mode)
+                                          ? c.mode
+                                          : 'general';
+                                      _messages
+                                        ..clear()
+                                        ..addAll(msgs);
+                                    });
+                                  },
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+              // Main AI Studio Pane
+              Expanded(
+                child: Column(
+                  children: [
+                    // Mode Selector Strip (5 Core Modes + Co-Pilot + Project Builder)
+                    Container(
+                      height: 58,
+                      color: AppTheme.surface,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        children: _modes.entries.map((entry) {
+                          final selected = _selectedMode == entry.key;
+                          final data = entry.value;
+                          final col = data['color'] as Color;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              selected: selected,
+                              selectedColor: col,
+                              backgroundColor: AppTheme.background,
+                              avatar: Icon(
+                                data['icon'] as IconData,
+                                size: 16,
+                                color: selected ? Colors.white : col,
+                              ),
+                              label: Text(data['label'] as String),
+                              labelStyle: TextStyle(
+                                color:
+                                    selected ? Colors.white : AppTheme.textMain,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                              ),
+                              onSelected: (_) =>
+                                  setState(() => _selectedMode = entry.key),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const Divider(height: 1),
+
+                    // Messages Area
+                    Expanded(
+                      child: _messages.isEmpty
+                          ? Center(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(28),
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 620),
+                                  child: Column(
+                                    children: [
+                                      Container(
+                                        width: 72,
+                                        height: 72,
+                                        decoration: BoxDecoration(
+                                          gradient: AppTheme.heroGradient,
+                                          borderRadius:
+                                              BorderRadius.circular(22),
+                                        ),
+                                        child: const Icon(
+                                          Icons.auto_awesome_rounded,
+                                          color: Colors.white,
+                                          size: 34,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 18),
+                                      const Text(
+                                        'AI Idea Co-Pilot & Project Builder',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 23,
+                                          fontWeight: FontWeight.w800,
+                                          color: AppTheme.deepIndigo,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      const Text(
+                                        'Choose any of the 7 brainstorming modes above to generate concepts, run feasibility analyses, challenge assumptions, or build a complete project plan.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          color: AppTheme.textMuted,
+                                          height: 1.5,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 22),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        alignment: WrapAlignment.center,
+                                        children: _suggestedPrompts
+                                            .map(
+                                              (s) => ActionChip(
+                                                backgroundColor:
+                                                    AppTheme.surface,
+                                                side: const BorderSide(
+                                                    color: AppTheme.divider),
+                                                label: Text(
+                                                  s,
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    color: AppTheme.deepIndigo,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                onPressed: () =>
+                                                    _sendMessage(s),
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              controller: _scrollController,
+                              padding: const EdgeInsets.all(20),
+                              itemCount: _messages.length,
+                              itemBuilder: (context, i) {
+                                final m = _messages[i];
+                                final isUser = m['role'] == 'user';
+                                return Align(
+                                  alignment: isUser
+                                      ? Alignment.centerRight
+                                      : Alignment.centerLeft,
+                                  child: ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(maxWidth: 720),
+                                    child: Container(
+                                      margin:
+                                          const EdgeInsets.only(bottom: 14),
+                                      padding: const EdgeInsets.all(16),
+                                      decoration: BoxDecoration(
+                                        color: isUser
+                                            ? AppTheme.primary
+                                            : AppTheme.surface,
+                                        borderRadius:
+                                            BorderRadius.circular(18),
+                                        border: isUser
+                                            ? null
+                                            : Border.all(
+                                                color: AppTheme.divider),
+                                        boxShadow: AppTheme.cardShadow,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          SelectableText(
+                                            m['text'] ?? '',
+                                            style: TextStyle(
+                                              color: isUser
+                                                  ? Colors.white
+                                                  : AppTheme.textMain,
+                                              fontSize: 14.5,
+                                              height: 1.5,
+                                            ),
+                                          ),
+                                          if (!isUser) ...[
+                                            const SizedBox(height: 10),
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                TextButton.icon(
+                                                  onPressed: () {
+                                                    Clipboard.setData(
+                                                      ClipboardData(
+                                                          text: m['text'] ?? ''),
+                                                    );
+                                                    ScaffoldMessenger.of(context)
+                                                        .showSnackBar(
+                                                      const SnackBar(
+                                                        content: Text(
+                                                            'Copied response.'),
+                                                        duration: Duration(
+                                                            seconds: 1),
+                                                      ),
+                                                    );
+                                                  },
+                                                  icon: const Icon(
+                                                      Icons.copy_rounded,
+                                                      size: 14),
+                                                  label: const Text('Copy',
+                                                      style: TextStyle(
+                                                          fontSize: 12)),
+                                                ),
+                                                if (i == _messages.length - 1)
+                                                  TextButton.icon(
+                                                    onPressed: _regenerateLast,
+                                                    icon: const Icon(
+                                                        Icons.refresh_rounded,
+                                                        size: 14),
+                                                    label: const Text(
+                                                        'Regenerate',
+                                                        style: TextStyle(
+                                                            fontSize: 12)),
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+
+                    // Honest Error Banner with Retry
+                    if (_lastError != null)
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                        padding: const EdgeInsets.all(13),
+                        decoration: BoxDecoration(
+                          color: AppTheme.errorSoft,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppTheme.error.withValues(alpha: 0.35),
+                          ),
+                        ),
                         child: Row(
                           children: [
-                            Text(modeData['icon'] as String, style: const TextStyle(fontSize: 16)),
-                            const SizedBox(width: 8),
+                            const Icon(Icons.error_outline_rounded,
+                                color: AppTheme.error, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _lastError!,
+                                style: const TextStyle(
+                                  color: AppTheme.error,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (_lastFailedPrompt != null)
+                              TextButton(
+                                onPressed: () => _sendMessage(
+                                  _lastFailedPrompt!,
+                                  isRegenerate: true,
+                                ),
+                                child: const Text('Retry'),
+                              ),
+                          ],
+                        ),
+                      ),
+
+                    if (_isLoading)
+                      const Padding(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppTheme.primary,
+                              ),
+                            ),
+                            SizedBox(width: 10),
                             Text(
-                              modeData['label'] as String,
+                              'MindMesh AI is analyzing...',
                               style: TextStyle(
-                                color: isSelected ? Colors.white : AppTheme.textMain,
-                                fontWeight: FontWeight.bold,
                                 fontSize: 13,
+                                color: AppTheme.textMuted,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          const Divider(height: 1),
 
-          // Chat Messages List
-          Expanded(
-            child: _messages.isEmpty
-                ? Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24.0),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    // Input Bar
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: const BoxDecoration(
+                        color: AppTheme.surface,
+                        border: Border(top: BorderSide(color: AppTheme.divider)),
+                      ),
+                      child: Row(
                         children: [
-                          Container(
-                            width: 90,
-                            height: 90,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [AppTheme.primary, AppTheme.deepIndigo],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
+                          Expanded(
+                            child: TextField(
+                              controller: _promptController,
+                              maxLines: 3,
+                              minLines: 1,
+                              decoration: InputDecoration(
+                                hintText:
+                                    'Describe your idea or ask MindMesh AI (${_modes[_selectedMode]!['label']})...',
                               ),
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AppTheme.primary.withOpacity(0.3),
-                                  blurRadius: 20,
-                                  offset: const Offset(0, 10),
-                                ),
-                              ],
+                              onSubmitted: _sendMessage,
                             ),
-                            child: const Center(child: Text('✨', style: TextStyle(fontSize: 40))),
                           ),
-                          const SizedBox(height: 24),
-                          const Text(
-                            'Your Intelligent Brainstorming Partner',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppTheme.textMain),
-                          ),
-                          const SizedBox(height: 10),
-                          const Text(
-                            'Select a mode above, share your concept or question, and let AI help you innovate and plan with context awareness.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: AppTheme.textMuted, fontSize: 14, height: 1.5),
+                          const SizedBox(width: 10),
+                          ElevatedButton.icon(
+                            onPressed: _isLoading
+                                ? null
+                                : () => _sendMessage(_promptController.text),
+                            icon: const Icon(Icons.send_rounded, size: 17),
+                            label: const Text('Send'),
                           ),
                         ],
                       ),
                     ),
-                  )
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _messages.length,
-                    itemBuilder: (context, index) {
-                      final msg = _messages[index];
-                      final isUser = msg['role'] == 'user';
-                      return Container(
-                        margin: const EdgeInsets.symmetric(vertical: 8),
-                        alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-                        child: Row(
-                          mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (!isUser) ...[
-                              Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  color: AppTheme.primary,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const Center(child: Text('🤖', style: TextStyle(fontSize: 16))),
-                              ),
-                              const SizedBox(width: 8),
-                            ],
-                            Flexible(
-                              child: Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  gradient: isUser
-                                      ? const LinearGradient(
-                                          colors: [AppTheme.primary, AppTheme.primaryDark],
-                                          begin: Alignment.topLeft,
-                                          end: Alignment.bottomRight,
-                                        )
-                                      : null,
-                                  color: isUser ? null : Colors.white,
-                                  borderRadius: BorderRadius.circular(20),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withOpacity(0.05),
-                                      blurRadius: 8,
-                                      offset: const Offset(0, 3),
-                                    ),
-                                  ],
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      msg['text']!,
-                                      style: TextStyle(
-                                        color: isUser ? Colors.white : AppTheme.textMain,
-                                        fontSize: 15,
-                                        height: 1.45,
-                                      ),
-                                    ),
-                                    if (!isUser) ...[
-                                      const SizedBox(height: 10),
-                                      Align(
-                                        alignment: Alignment.bottomRight,
-                                        child: InkWell(
-                                          onTap: () {
-                                            Clipboard.setData(ClipboardData(text: msg['text']!));
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(content: Text('Copied to clipboard! 📋'), duration: Duration(seconds: 1)),
-                                            );
-                                          },
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: const [
-                                              Icon(Icons.copy_rounded, size: 13, color: AppTheme.textMuted),
-                                              SizedBox(width: 4),
-                                              Text('Copy', style: TextStyle(fontSize: 11, color: AppTheme.textMuted, fontWeight: FontWeight.w600)),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                            if (isUser) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  color: AppTheme.deepIndigo,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const Center(child: Text('👤', style: TextStyle(fontSize: 16))),
-                              ),
-                            ],
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          ),
-
-          // Typing Indicator
-          if (_isLoading)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              alignment: Alignment.centerLeft,
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4)],
-                    ),
-                    child: Row(
-                      children: const [
-                        SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
-                        ),
-                        SizedBox(width: 8),
-                        Text('MindMesh AI is thinking...', style: TextStyle(color: AppTheme.textMuted, fontSize: 13, fontWeight: FontWeight.w500)),
-                      ],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-
-          // Suggested Follow-up Chips
-          if (_messages.isNotEmpty && !_isLoading)
-            Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: _suggestedPrompts.map((suggestion) {
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ActionChip(
-                      label: Text(suggestion, style: const TextStyle(fontSize: 12, color: AppTheme.primary, fontWeight: FontWeight.w600)),
-                      backgroundColor: Colors.white,
-                      elevation: 1,
-                      shadowColor: AppTheme.primary.withOpacity(0.2),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        side: BorderSide(color: AppTheme.primary.withOpacity(0.2), width: 1),
-                      ),
-                      onPressed: () => _sendMessage(suggestion),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-
-          // Premium Input Bar
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.04),
-                  blurRadius: 10,
-                  offset: const Offset(0, -3),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    decoration: BoxDecoration(
-                      color: AppTheme.background,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppTheme.divider),
-                    ),
-                    child: TextField(
-                      controller: _promptController,
-                      maxLines: null,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(
-                        hintText: 'Ask MindMesh AI anything...',
-                        border: InputBorder.none,
-                        filled: false,
-                        contentPadding: EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      onSubmitted: (value) => _sendMessage(value),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Material(
-                  color: AppTheme.primary,
-                  borderRadius: BorderRadius.circular(16),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () => _sendMessage(_promptController.text),
-                    child: const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Icon(Icons.send_rounded, color: Colors.white, size: 20),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

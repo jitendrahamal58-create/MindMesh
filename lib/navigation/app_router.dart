@@ -1,84 +1,101 @@
 import 'package:go_router/go_router.dart';
-import '../services/auth_service.dart';
-import '../screens/splash/splash_screen.dart';
-import '../screens/onboarding/onboarding_screen.dart';
-import '../screens/auth/login_screen.dart';
-import '../screens/auth/register_screen.dart';
-import '../screens/auth/forgot_password_screen.dart';
-import '../screens/home/home_screen.dart';
-import '../screens/explore/explore_screen.dart';
-import '../screens/community/community_screen.dart';
-import '../screens/create/create_idea_screen.dart';
-import '../screens/idea/idea_detail_screen.dart';
-import '../screens/saved/saved_ideas_screen.dart';
-import '../screens/profile/profile_screen.dart';
-import '../screens/settings/settings_screen.dart';
+import 'package:material_ui/material_ui.dart';
+import '../models/idea_model.dart';
 import '../screens/admin/admin_dashboard_screen.dart';
 import '../screens/ai_assistant/ai_brainstorm_screen.dart';
-import '../screens/notifications/notifications_screen.dart';
-import '../screens/mindspark/mindspark_screen.dart';
-import '../screens/universe/idea_universe_screen.dart';
+import '../screens/auth/forgot_password_screen.dart';
+import '../screens/auth/login_screen.dart';
+import '../screens/auth/register_screen.dart';
 import '../screens/collaboration/brainstorm_room_screen.dart';
+import '../screens/collaboration/rooms_hub_screen.dart';
+import '../screens/community/community_screen.dart';
+import '../screens/create/create_idea_screen.dart';
+import '../screens/explore/explore_screen.dart';
+import '../screens/home/home_screen.dart';
+import '../screens/idea/idea_detail_screen.dart';
+import '../screens/messaging/conversations_screen.dart';
 import '../screens/messaging/direct_chat_screen.dart';
-import '../models/idea_model.dart';
+import '../screens/mindspark/mindspark_screen.dart';
+import '../screens/notifications/notifications_screen.dart';
+import '../screens/onboarding/onboarding_screen.dart';
+import '../screens/profile/profile_screen.dart';
+import '../screens/saved/saved_ideas_screen.dart';
+import '../screens/settings/settings_screen.dart';
+import '../screens/splash/splash_screen.dart';
+import '../screens/universe/idea_universe_screen.dart';
+import '../services/auth_service.dart';
+import '../widgets/design_system/empty_state.dart';
 
 class AppRouter {
-  static GoRouter router(AuthService authService) {
+  static GoRouter createRouter(AuthService authService) {
     return GoRouter(
       initialLocation: '/',
       refreshListenable: authService,
       redirect: (context, state) {
         final isLoggedIn = authService.isAuthenticated;
-        final isAuthRoute = state.uri.path.startsWith('/login') ||
-            state.uri.path.startsWith('/register') ||
-            state.uri.path.startsWith('/forgot-password') ||
-            state.uri.path.startsWith('/onboarding') ||
-            state.uri.path.startsWith('/splash');
+        final path = state.uri.path;
+        final isAuthRoute = path == '/' ||
+            path.startsWith('/login') ||
+            path.startsWith('/register') ||
+            path.startsWith('/forgot-password') ||
+            path.startsWith('/onboarding');
 
-        if (!isLoggedIn && !isAuthRoute && state.uri.path != '/') {
+        if (!isLoggedIn && !isAuthRoute) {
           return '/login';
         }
-        if (isLoggedIn && (state.uri.path == '/login' || state.uri.path == '/register' || state.uri.path == '/onboarding')) {
+        if (isLoggedIn &&
+            (path == '/login' || path == '/register' || path == '/onboarding')) {
           return '/home';
         }
         return null;
       },
+      errorBuilder: (context, state) => Scaffold(
+        appBar: AppBar(title: const Text('Page Not Found')),
+        body: MindMeshEmptyState(
+          icon: Icons.explore_off_outlined,
+          title: 'Route not found',
+          subtitle: 'The requested MindMesh page (${state.uri}) does not exist.',
+          actionLabel: 'Back to Home',
+          onAction: () => context.go('/home'),
+        ),
+      ),
       routes: [
-        GoRoute(
-          path: '/',
-          builder: (context, state) => const SplashScreen(),
-        ),
-        GoRoute(
-          path: '/onboarding',
-          builder: (context, state) => const OnboardingScreen(),
-        ),
-        GoRoute(
-          path: '/login',
-          builder: (context, state) => const LoginScreen(),
-        ),
-        GoRoute(
-          path: '/register',
-          builder: (context, state) => const RegisterScreen(),
-        ),
+        GoRoute(path: '/', builder: (_, _) => const SplashScreen()),
+        GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingScreen()),
+        GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
+        GoRoute(path: '/register', builder: (_, _) => const RegisterScreen()),
         GoRoute(
           path: '/forgot-password',
-          builder: (context, state) => const ForgotPasswordScreen(),
+          builder: (_, _) => const ForgotPasswordScreen(),
+        ),
+        GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
+        GoRoute(path: '/explore', builder: (_, _) => const ExploreScreen()),
+        GoRoute(path: '/mindspark', builder: (_, _) => const MindSparkScreen()),
+        GoRoute(path: '/universe', builder: (_, _) => const IdeaUniverseScreen()),
+        GoRoute(path: '/rooms', builder: (_, _) => const RoomsHubScreen()),
+        GoRoute(
+          path: '/room/:roomId',
+          builder: (context, state) {
+            final roomId = state.pathParameters['roomId'] ?? '';
+            return BrainstormRoomScreen(roomId: roomId);
+          },
         ),
         GoRoute(
-          path: '/home',
-          builder: (context, state) => const HomeScreen(),
+          path: '/messages',
+          builder: (_, _) => const ConversationsScreen(),
         ),
         GoRoute(
-          path: '/explore',
-          builder: (context, state) => const ExploreScreen(),
-        ),
-        GoRoute(
-          path: '/mindspark',
-          builder: (context, state) => const MindSparkScreen(),
-        ),
-        GoRoute(
-          path: '/universe',
-          builder: (context, state) => const IdeaUniverseScreen(),
+          path: '/chat/:targetUserId',
+          builder: (context, state) {
+            final targetUserId = state.pathParameters['targetUserId'] ?? '';
+            final extraMap = state.extra as Map<String, dynamic>?;
+            final alias =
+                extraMap?['targetUserAlias']?.toString() ?? 'Anonymous Friend';
+            return DirectChatScreen(
+              targetUserId: targetUserId,
+              targetUserAlias: alias,
+            );
+          },
         ),
         GoRoute(
           path: '/community',
@@ -88,65 +105,39 @@ class AppRouter {
           },
         ),
         GoRoute(
-          path: '/room/:roomId',
+          path: '/create',
           builder: (context, state) {
-            final roomId = state.pathParameters['roomId'] ?? 'room_ai_lab';
-            return BrainstormRoomScreen(roomId: roomId);
-          },
-        ),
-        GoRoute(
-          path: '/chat/:targetUserId',
-          builder: (context, state) {
-            final targetUserId = state.pathParameters['targetUserId'] ?? '';
-            final extraMap = state.extra as Map<String, dynamic>?;
-            final targetUserAlias = extraMap?['targetUserAlias'] ?? 'Anonymous Friend';
-            return DirectChatScreen(
-              targetUserId: targetUserId,
-              targetUserAlias: targetUserAlias,
+            final extra = state.extra as Map<String, dynamic>?;
+            return CreateIdeaScreen(
+              editingIdea: extra?['editingIdea'] as IdeaModel?,
+              remixParent: extra?['remixParent'] as IdeaModel?,
             );
           },
         ),
         GoRoute(
-          path: '/create',
-          builder: (context, state) => const CreateIdeaScreen(),
-        ),
-        GoRoute(
           path: '/idea-detail',
           builder: (context, state) {
-            final idea = state.extra as IdeaModel;
+            final idea = state.extra as IdeaModel?;
+            if (idea == null) return const HomeScreen();
             return IdeaDetailScreen(idea: idea);
           },
         ),
-        GoRoute(
-          path: '/saved',
-          builder: (context, state) => const SavedIdeasScreen(),
-        ),
-        GoRoute(
-          path: '/profile',
-          builder: (context, state) => const ProfileScreen(),
-        ),
+        GoRoute(path: '/saved', builder: (_, _) => const SavedIdeasScreen()),
+        GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen()),
         GoRoute(
           path: '/user-profile/:userId',
-          builder: (context, state) {
-            final userId = state.pathParameters['userId'];
-            return ProfileScreen(targetUserId: userId);
-          },
+          builder: (context, state) =>
+              ProfileScreen(targetUserId: state.pathParameters['userId']),
         ),
-        GoRoute(
-          path: '/settings',
-          builder: (context, state) => const SettingsScreen(),
-        ),
-        GoRoute(
-          path: '/admin',
-          builder: (context, state) => const AdminDashboardScreen(),
-        ),
+        GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+        GoRoute(path: '/admin', builder: (_, _) => const AdminDashboardScreen()),
         GoRoute(
           path: '/ai-assistant',
-          builder: (context, state) => const AiBrainstormScreen(),
+          builder: (_, _) => const AiBrainstormScreen(),
         ),
         GoRoute(
           path: '/notifications',
-          builder: (context, state) => const NotificationsScreen(),
+          builder: (_, _) => const NotificationsScreen(),
         ),
       ],
     );

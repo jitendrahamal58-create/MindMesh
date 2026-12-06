@@ -5,6 +5,7 @@ class MindSparkModel {
   final String title;
   final String prompt;
   final String category;
+  final String cadence; // 'daily', 'weekly', 'monthly'
   final int submissionCount;
   final DateTime date;
 
@@ -13,6 +14,7 @@ class MindSparkModel {
     required this.title,
     required this.prompt,
     required this.category,
+    this.cadence = 'daily',
     required this.submissionCount,
     required this.date,
   });
@@ -23,6 +25,7 @@ class MindSparkModel {
       'title': title,
       'prompt': prompt,
       'category': category,
+      'cadence': cadence,
       'submissionCount': submissionCount,
       'date': Timestamp.fromDate(date),
     };
@@ -35,7 +38,8 @@ class MindSparkModel {
       title: data['title'] ?? '',
       prompt: data['prompt'] ?? '',
       category: data['category'] ?? 'Innovation',
-      submissionCount: data['submissionCount'] ?? 0,
+      cadence: data['cadence'] ?? 'daily',
+      submissionCount: (data['submissionCount'] as num?)?.toInt() ?? 0,
       date: (data['date'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }
@@ -49,6 +53,8 @@ class MindSparkSubmissionModel {
   final String title;
   final String description;
   final int upvotes;
+  final List<String> upvotedUserIds;
+  final bool isFeatured;
   final DateTime createdAt;
 
   MindSparkSubmissionModel({
@@ -59,6 +65,8 @@ class MindSparkSubmissionModel {
     required this.title,
     required this.description,
     required this.upvotes,
+    this.upvotedUserIds = const [],
+    this.isFeatured = false,
     required this.createdAt,
   });
 
@@ -71,6 +79,8 @@ class MindSparkSubmissionModel {
       'title': title,
       'description': description,
       'upvotes': upvotes,
+      'upvotedUserIds': upvotedUserIds,
+      'isFeatured': isFeatured,
       'createdAt': Timestamp.fromDate(createdAt),
     };
   }
@@ -84,7 +94,9 @@ class MindSparkSubmissionModel {
       anonymousAlias: data['anonymousAlias'] ?? 'Anonymous Thinker',
       title: data['title'] ?? '',
       description: data['description'] ?? '',
-      upvotes: data['upvotes'] ?? 0,
+      upvotes: (data['upvotes'] as num?)?.toInt() ?? 0,
+      upvotedUserIds: List<String>.from(data['upvotedUserIds'] ?? []),
+      isFeatured: data['isFeatured'] ?? false,
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }

@@ -1,1 +1,45 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"mindmesh-c2421","appId":"1:461295810237:android:3c8ba706ae87b0171629d4","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"mindmesh-c2421","configurations":{"android":"1:461295810237:android:3c8ba706ae87b0171629d4","web":"1:461295810237:web:68bc6eb26d7c89471629d4"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "mindmesh-c2421",
+          "appId": "1:461295810237:android:3c8ba706ae87b0171629d4",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "mindmesh-c2421",
+          "configurations": {
+            "android": "1:461295810237:android:3c8ba706ae87b0171629d4",
+            "web": "1:461295810237:web:68bc6eb26d7c89471629d4"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default"
+    }
+  ],
+  "hosting": {
+    "public": "build/web",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

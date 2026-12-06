@@ -1,12 +1,13 @@
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../models/social_relationship_model.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/social_service.dart';
-import '../../../models/social_relationship_model.dart';
-import '../../../widgets/mindmesh_avatar.dart';
+import '../../../widgets/design_system/empty_state.dart';
 import '../../../widgets/glass_card.dart';
-import '../../../core/theme/app_theme.dart';
+import '../../../widgets/mindmesh_avatar.dart';
 
 class RequestsView extends StatelessWidget {
   const RequestsView({super.key});
@@ -15,124 +16,180 @@ class RequestsView extends StatelessWidget {
   Widget build(BuildContext context) {
     final authService = Provider.of<AuthService>(context);
     final socialService = Provider.of<SocialService>(context, listen: false);
-    final currentUser = authService.currentUser;
+    final user = authService.currentUser;
 
-    if (currentUser == null) {
-      return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
+    if (user == null) {
+      return const Center(
+          child: CircularProgressIndicator(color: AppTheme.primary));
     }
 
-    return StreamBuilder<List<FriendRequestModel>>(
-      stream: socialService.getIncomingFriendRequestsStream(currentUser.uid),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
-        }
-
-        final requests = snapshot.data ?? [];
-
-        if (requests.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text('📬', style: TextStyle(fontSize: 48)),
-                const SizedBox(height: 12),
-                const Text(
-                  'No pending friend requests',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 16, fontWeight: FontWeight.bold),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 880),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Incoming Friend Requests',
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.deepIndigo,
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                  'When other creators send you friend requests, they will appear here.',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
-                ),
-              ],
-            ),
-          );
-        }
-
-        return ListView.builder(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          itemCount: requests.length,
-          itemBuilder: (context, index) {
-            final req = requests[index];
-            return PremiumGlassCard(
-              margin: const EdgeInsets.only(bottom: 12),
-              onTap: () => context.push('/user-profile/${req.senderId}'),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      MindMeshAvatar(seed: req.senderAvatarSeed, radius: 22),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              const SizedBox(height: 12),
+              StreamBuilder<List<FriendRequestModel>>(
+                stream: socialService.getIncomingFriendRequestsStream(user.uid),
+                builder: (context, snap) {
+                  if (snap.connectionState == ConnectionState.waiting) {
+                    return const Center(
+                        child: CircularProgressIndicator(
+                            color: AppTheme.primary));
+                  }
+                  final incoming = snap.data ?? [];
+                  if (incoming.isEmpty) {
+                    return const PremiumGlassCard(
+                      child: Text(
+                        'No incoming friend requests right now.',
+                        style: TextStyle(color: AppTheme.textMuted),
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: incoming.map((req) {
+                      return PremiumGlassCard(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        onTap: () =>
+                            context.push('/user-profile/${req.senderId}'),
+                        child: Row(
                           children: [
-                            Text(
-                              req.senderAlias,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textMain),
+                            MindMeshAvatar(
+                                seed: req.senderAvatarSeed, radius: 22),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    req.senderAlias,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                  const Text(
+                                    'Wants to connect as anonymous friends',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppTheme.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                            const Text('Sent you an anonymous friend request', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                            OutlinedButton(
+                              onPressed: () =>
+                                  socialService.declineFriendRequest(
+                                currentUserId: user.uid,
+                                senderId: req.senderId,
+                              ),
+                              child: const Text('Decline'),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton(
+                              onPressed: () =>
+                                  socialService.acceptFriendRequest(
+                                currentUserId: user.uid,
+                                currentUserAlias: user.anonymousAlias,
+                                currentUserAvatarSeed: user.avatarSeed,
+                                senderId: req.senderId,
+                                senderAlias: req.senderAlias,
+                                senderAvatarSeed: req.senderAvatarSeed,
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.secondary,
+                              ),
+                              child: const Text('Accept'),
+                            ),
                           ],
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: () async {
-                            await socialService.acceptFriendRequest(
-                              currentUserId: currentUser.uid,
-                              currentUserAlias: currentUser.anonymousAlias,
-                              currentUserAvatarSeed: currentUser.avatarSeed,
-                              senderId: req.senderId,
-                              senderAlias: req.senderAlias,
-                              senderAvatarSeed: req.senderAvatarSeed,
-                            );
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Friend request accepted! You and ${req.senderAlias} are now friends 🎉')),
-                            );
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.primary,
-                            minimumSize: const Size(0, 38),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          child: const Text('Accept', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () async {
-                            await socialService.declineFriendRequest(
-                              currentUserId: currentUser.uid,
-                              senderId: req.senderId,
-                            );
-                          },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.textMuted,
-                            side: const BorderSide(color: AppTheme.divider),
-                            minimumSize: const Size(0, 38),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          child: const Text('Decline', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                      );
+                    }).toList(),
+                  );
+                },
               ),
-            );
-          },
-        );
-      },
+              const SizedBox(height: 26),
+              const Text(
+                'Sent Requests (Outgoing)',
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.deepIndigo,
+                ),
+              ),
+              const SizedBox(height: 12),
+              StreamBuilder<List<FriendRequestModel>>(
+                stream: socialService.getOutgoingFriendRequestsStream(user.uid),
+                builder: (context, snap) {
+                  final outgoing = snap.data ?? [];
+                  if (outgoing.isEmpty) {
+                    return const MindMeshEmptyState(
+                      icon: Icons.mark_email_read_outlined,
+                      title: 'No pending outgoing requests',
+                      subtitle:
+                          'Friend requests you send to other anonymous creators will appear here until accepted or cancelled.',
+                    );
+                  }
+                  return Column(
+                    children: outgoing.map((req) {
+                      return PremiumGlassCard(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        child: Row(
+                          children: [
+                            MindMeshAvatar(seed: req.receiverAlias, radius: 20),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    req.receiverAlias,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14.5,
+                                    ),
+                                  ),
+                                  const Text(
+                                    'Awaiting mutual acceptance',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppTheme.textSubtle,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            OutlinedButton(
+                              onPressed: () =>
+                                  socialService.cancelOutgoingFriendRequest(
+                                currentUserId: user.uid,
+                                targetUserId: req.receiverId,
+                              ),
+                              child: const Text('Cancel Request'),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

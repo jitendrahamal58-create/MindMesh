@@ -1,7 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme/app_theme.dart';
+import '../../widgets/design_system/mindmesh_logo.dart';
+import '../../widgets/glass_card.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -11,28 +13,31 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  final PageController _pageController = PageController();
-  int _currentIndex = 0;
+  final _pageController = PageController();
+  int _page = 0;
 
-  final List<Map<String, String>> _pages = [
-    {
-      'title': 'Share Thoughts Freely',
-      'subtitle': 'Express your innovative ideas anonymously without fear of judgment. Let your creativity shine.',
-      'emoji': '💡',
-    },
-    {
-      'title': 'Explore Diverse Perspectives',
-      'subtitle': 'Discover brilliant insights, discuss problems, and collaborate on solutions with a global community.',
-      'emoji': '🌐',
-    },
-    {
-      'title': 'Turn Ideas Into Reality',
-      'subtitle': 'Upvote the best concepts, engage in real-time discussions, and build the future together.',
-      'emoji': '🚀',
-    },
+  static const _slides = [
+    (
+      icon: Icons.hub_rounded,
+      title: 'Idea Universe',
+      body:
+          'Explore an interactive constellation of ideas connected by real tags, themes, and remix branches.',
+    ),
+    (
+      icon: Icons.auto_awesome_rounded,
+      title: 'AI Idea Co-Pilot',
+      body:
+          'Refine rough sparks, run feasibility critiques, and generate structured project roadmaps with Gemini AI.',
+    ),
+    (
+      icon: Icons.shield_outlined,
+      title: 'Anonymous Collaboration',
+      body:
+          'Share bold concepts under a separate anonymous alias, join live whiteboard rooms, and build mutual friendships safely.',
+    ),
   ];
 
-  Future<void> _completeOnboarding() async {
+  Future<void> _finish() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('seen_onboarding', true);
     if (!mounted) return;
@@ -40,105 +45,121 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            children: [
-              Align(
-                alignment: Alignment.topRight,
-                child: TextButton(
-                  onPressed: _completeOnboarding,
-                  child: const Text('Skip', style: TextStyle(color: AppTheme.textMuted, fontWeight: FontWeight.w600)),
-                ),
-              ),
-              Expanded(
-                child: PageView.builder(
-                  controller: _pageController,
-                  onPageChanged: (index) {
-                    setState(() {
-                      _currentIndex = index;
-                    });
-                  },
-                  itemCount: _pages.length,
-                  itemBuilder: (context, index) {
-                    final page = _pages[index];
-                    return Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 140,
-                          height: 140,
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary.withOpacity(0.1),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Center(
-                            child: Text(
-                              page['emoji']!,
-                              style: const TextStyle(fontSize: 64),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      const MindMeshLogo(size: 34),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: _finish,
+                        child: const Text('Skip'),
+                      ),
+                    ],
+                  ),
+                  Expanded(
+                    child: PageView.builder(
+                      controller: _pageController,
+                      itemCount: _slides.length,
+                      onPageChanged: (i) => setState(() => _page = i),
+                      itemBuilder: (context, i) {
+                        final s = _slides[i];
+                        return Center(
+                          child: PremiumGlassCard(
+                            padding: const EdgeInsets.all(32),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 76,
+                                  height: 76,
+                                  decoration: BoxDecoration(
+                                    gradient: AppTheme.heroGradient,
+                                    borderRadius: BorderRadius.circular(22),
+                                  ),
+                                  child: Icon(s.icon,
+                                      size: 36, color: Colors.white),
+                                ),
+                                const SizedBox(height: 24),
+                                Text(
+                                  s.title,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.deepIndigo,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  s.body,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 14.5,
+                                    color: AppTheme.textMuted,
+                                    height: 1.55,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 40),
-                        Text(
-                          page['title']!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.textMain,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          page['subtitle']!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            color: AppTheme.textMuted,
-                            height: 1.5,
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(
-                  _pages.length,
-                  (index) => Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    width: _currentIndex == index ? 24 : 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: _currentIndex == index ? AppTheme.primary : AppTheme.divider,
-                      borderRadius: BorderRadius.circular(4),
+                        );
+                      },
                     ),
                   ),
-                ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(_slides.length, (i) {
+                      final active = i == _page;
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        margin: const EdgeInsets.symmetric(horizontal: 4),
+                        width: active ? 26 : 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: active ? AppTheme.primary : AppTheme.divider,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        if (_page < _slides.length - 1) {
+                          _pageController.nextPage(
+                            duration: const Duration(milliseconds: 280),
+                            curve: Curves.easeOut,
+                          );
+                        } else {
+                          _finish();
+                        }
+                      },
+                      child: Text(
+                        _page == _slides.length - 1 ? 'Get Started' : 'Continue',
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 32),
-              ElevatedButton(
-                onPressed: () {
-                  if (_currentIndex < _pages.length - 1) {
-                    _pageController.nextPage(
-                      duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeInOut,
-                    );
-                  } else {
-                    _completeOnboarding();
-                  }
-                },
-                child: Text(_currentIndex == _pages.length - 1 ? 'Get Started' : 'Next'),
-              ),
-              const SizedBox(height: 16),
-            ],
+            ),
           ),
         ),
       ),

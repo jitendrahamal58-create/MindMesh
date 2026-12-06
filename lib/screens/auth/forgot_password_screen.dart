@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
-import '../../services/auth_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../services/auth_service.dart';
+import '../../widgets/glass_card.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -12,37 +13,43 @@ class ForgotPasswordScreen extends StatefulWidget {
 }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
-  final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   bool _isLoading = false;
-  String? _message;
-  String? _errorMessage;
+  String? _statusMessage;
+  bool _isError = false;
 
-  Future<void> _resetPassword() async {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _sendReset() async {
+    final email = _emailController.text.trim();
+    if (!email.contains('@')) {
+      setState(() {
+        _isError = true;
+        _statusMessage = 'Please enter a valid email address.';
+      });
+      return;
+    }
 
     setState(() {
       _isLoading = true;
-      _message = null;
-      _errorMessage = null;
+      _statusMessage = null;
     });
 
     try {
-      final authService = Provider.of<AuthService>(context, listen: false);
-      await authService.resetPassword(_emailController.text.trim());
+      await Provider.of<AuthService>(context, listen: false)
+          .resetPassword(email);
+      if (!mounted) return;
       setState(() {
-        _message = 'Password reset email sent! Check your inbox.';
+        _isError = false;
+        _statusMessage =
+            'Password reset email sent to $email. Check your inbox.';
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
-        _errorMessage = e.toString().replaceAll(RegExp(r'\[.*?\]\s*'), '');
+        _isError = true;
+        _statusMessage = e.toString().replaceAll(RegExp(r'\[.*?\]\s*'), '');
       });
     } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -56,86 +63,81 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.pop(),
-        ),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Form(
-              key: _formKey,
+      appBar: AppBar(title: const Text('Reset Password')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: PremiumGlassCard(
+              padding: const EdgeInsets.all(24),
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Center(child: Text('🔑', style: TextStyle(fontSize: 56))),
-                  const SizedBox(height: 16),
+                  const Icon(Icons.lock_reset_rounded,
+                      size: 42, color: AppTheme.primary),
+                  const SizedBox(height: 14),
                   const Text(
-                    'Reset Password',
+                    'Recover Your Account',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.textMain,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.deepIndigo,
                     ),
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Enter your email and we will send you a link to reset your password',
+                    'Enter the private email linked to your MindMesh account and we will send a Firebase reset link.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 14),
+                    style: TextStyle(fontSize: 13, color: AppTheme.textMuted),
                   ),
-                  const SizedBox(height: 32),
-                  if (_errorMessage != null) ...[
+                  const SizedBox(height: 20),
+                  if (_statusMessage != null) ...[
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: AppTheme.error.withOpacity(0.1),
+                        color: _isError
+                            ? AppTheme.errorSoft
+                            : AppTheme.successSoft,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Text(_errorMessage!, style: const TextStyle(color: AppTheme.error, fontSize: 13)),
+                      child: Text(
+                        _statusMessage!,
+                        style: TextStyle(
+                          color: _isError ? AppTheme.error : AppTheme.success,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 16),
                   ],
-                  if (_message != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppTheme.success.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(_message!, style: const TextStyle(color: AppTheme.success, fontSize: 13)),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-                  TextFormField(
+                  TextField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
                     decoration: const InputDecoration(
                       labelText: 'Email Address',
-                      prefixIcon: Icon(Icons.email_outlined, color: AppTheme.textMuted),
+                      prefixIcon:
+                          Icon(Icons.email_outlined, color: AppTheme.primary),
                     ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty || !value.contains('@')) {
-                        return 'Please enter a valid email address';
-                      }
-                      return null;
-                    },
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 18),
                   ElevatedButton(
-                    onPressed: _isLoading ? null : _resetPassword,
+                    onPressed: _isLoading ? null : _sendReset,
                     child: _isLoading
                         ? const SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                                color: Colors.white, strokeWidth: 2),
                           )
                         : const Text('Send Reset Link'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton(
+                    onPressed: () => context.go('/login'),
+                    child: const Text('Back to Sign In'),
                   ),
                 ],
               ),

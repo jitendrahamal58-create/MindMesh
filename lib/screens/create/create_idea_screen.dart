@@ -1,18 +1,26 @@
-import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:firebase_auth/firebase_auth.dart' as fb;
+import 'package:uuid/uuid.dart';
+import '../../core/constants/app_constants.dart';
+import '../../core/theme/app_theme.dart';
+import '../../models/idea_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/idea_service.dart';
-import '../../models/idea_model.dart';
 import '../../widgets/glass_card.dart';
-import '../../core/theme/app_theme.dart';
-import '../../core/constants/app_constants.dart';
-import 'package:uuid/uuid.dart';
+import '../../widgets/mindmesh_avatar.dart';
 
 class CreateIdeaScreen extends StatefulWidget {
-  const CreateIdeaScreen({super.key});
+  final IdeaModel? editingIdea;
+  final IdeaModel? remixParent;
+
+  const CreateIdeaScreen({
+    super.key,
+    this.editingIdea,
+    this.remixParent,
+  });
 
   @override
   State<CreateIdeaScreen> createState() => _CreateIdeaScreenState();
@@ -23,70 +31,107 @@ class _CreateIdeaScreenState extends State<CreateIdeaScreen> {
   final _titleController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _tagsController = TextEditingController();
-  String _selectedCategory = 'Technology';
-  bool _isLoading = false;
+  final _imageUrlController = TextEditingController();
+  final _remixSummaryController = TextEditingController();
 
-  static const String _draftTitleKey = 'idea_draft_title';
-  static const String _draftDescKey = 'idea_draft_desc';
-  static const String _draftTagsKey = 'idea_draft_tags';
+  String _selectedCategory = AppConstants.categories.first;
+  bool _isSubmitting = false;
+  String? _publishError;
+
+  static const _draftTitleKey = 'idea_draft_title_v3';
+  static const _draftDescKey = 'idea_draft_desc_v3';
+  static const _draftTagsKey = 'idea_draft_tags_v3';
+  static const _draftImgKey = 'idea_draft_img_v3';
+
+  bool get _isEditMode => widget.editingIdea != null;
+  bool get _isRemixMode => widget.remixParent != null;
 
   @override
   void initState() {
     super.initState();
-    _loadDraft();
+    if (_isEditMode) {
+      final idea = widget.editingIdea!;
+      _titleController.text = idea.title;
+      _descriptionController.text = idea.description;
+      _tagsController.text = idea.tags.join(', ');
+      _imageUrlController.text = idea.imageUrl ?? '';
+      _selectedCategory = AppConstants.categories.contains(idea.category)
+          ? idea.category
+          : AppConstants.categories.first;
+    } else if (_isRemixMode) {
+      final parent = widget.remixParent!;
+      _titleController.text = '${parent.title} (Remix)';
+      _descriptionController.text = parent.description;
+      _tagsController.text = parent.tags.join(', ');
+      _selectedCategory = AppConstants.categories.contains(parent.category)
+          ? parent.category
+          : AppConstants.categories.first;
+    } else {
+      _loadDraft();
+    }
   }
 
   Future<void> _loadDraft() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final draftTitle = prefs.getString(_draftTitleKey) ?? '';
-      final draftDesc = prefs.getString(_draftDescKey) ?? '';
-      final draftTags = prefs.getString(_draftTagsKey) ?? '';
-
-      if (draftTitle.isNotEmpty || draftDesc.isNotEmpty) {
+      final t = prefs.getString(_draftTitleKey) ?? '';
+      final d = prefs.getString(_draftDescKey) ?? '';
+      final g = prefs.getString(_draftTagsKey) ?? '';
+      final img = prefs.getString(_draftImgKey) ?? '';
+      if ((t.isNotEmpty || d.isNotEmpty) && mounted) {
         setState(() {
-          _titleController.text = draftTitle;
-          _descriptionController.text = draftDesc;
-          _tagsController.text = draftTags;
+          _titleController.text = t;
+          _descriptionController.text = d;
+          _tagsController.text = g;
+          _imageUrlController.text = img;
         });
       }
     } catch (_) {}
   }
 
   Future<void> _saveDraft() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_draftTitleKey, _titleController.text);
-      await prefs.setString(_draftDescKey, _descriptionController.text);
-      await prefs.setString(_draftTagsKey, _tagsController.text);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Draft saved locally 💾')),
-      );
-    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_draftTitleKey, _titleController.text);
+    await prefs.setString(_draftDescKey, _descriptionController.text);
+    await prefs.setString(_draftTagsKey, _tagsController.text);
+    await prefs.setString(_draftImgKey, _imageUrlController.text);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Draft saved locally.')),
+    );
   }
 
   Future<void> _clearDraft() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_draftTitleKey);
-      await prefs.remove(_draftDescKey);
-      await prefs.remove(_draftTagsKey);
-    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_draftTitleKey);
+    await prefs.remove(_draftDescKey);
+    await prefs.remove(_draftTagsKey);
+    await prefs.remove(_draftImgKey);
   }
 
-  void _showPreviewModal() {
-    if (!_formKey.currentState!.validate()) return;
+  List<String> _parsedTags() {
+    return _tagsController.text
+        .split(',')
+        .map((t) => t.trim().replaceAll('#', ''))
+        .where((t) => t.isNotEmpty)
+        .toSet()
+        .take(8)
+        .toList();
+  }
 
-    final authService = Provider.of<AuthService>(context, listen: false);
-    final userAlias = authService.currentUser?.anonymousAlias ?? 'Cosmic Thinker #408';
-    final tags = _tagsController.text.split(',').map((t) => t.trim()).where((t) => t.isNotEmpty).toList();
+  void _showPreview() {
+    if (!_formKey.currentState!.validate()) return;
+    final auth = Provider.of<AuthService>(context, listen: false);
+    final alias = auth.currentUser?.anonymousAlias ?? 'Anonymous Thinker';
+    final tags = _parsedTags();
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -95,9 +140,15 @@ class _CreateIdeaScreenState extends State<CreateIdeaScreen> {
           children: [
             Row(
               children: [
-                const Text('Preview Anonymous Idea ✨', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const Text(
+                  'Preview Before Publishing',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
                 const Spacer(),
-                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -107,27 +158,50 @@ class _CreateIdeaScreenState extends State<CreateIdeaScreen> {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text('${AppConstants.categoryIcons[_selectedCategory]} $_selectedCategory', style: const TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold, fontSize: 12)),
-                      ),
+                      MindMeshAvatar(seed: alias, radius: 15),
+                      const SizedBox(width: 8),
+                      Text(alias,
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
                       const Spacer(),
-                      Text(userAlias, style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                      Text(
+                        _selectedCategory,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                          color: AppConstants.colorForCategory(_selectedCategory),
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
-                  Text(_titleController.text.trim(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textMain)),
-                  const SizedBox(height: 6),
-                  Text(_descriptionController.text.trim(), style: const TextStyle(color: AppTheme.textMuted, fontSize: 14)),
+                  Text(
+                    _titleController.text.trim(),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.deepIndigo,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _descriptionController.text.trim(),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      color: AppTheme.textMuted,
+                      height: 1.5,
+                    ),
+                  ),
                   if (tags.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 6,
-                      children: tags.map((t) => Chip(label: Text('#$t', style: const TextStyle(fontSize: 11, color: AppTheme.primary)))).toList(),
+                      children: tags
+                          .map((t) => Chip(
+                                label: Text('#$t',
+                                    style: const TextStyle(
+                                        fontSize: 11, color: AppTheme.primary)),
+                              ))
+                          .toList(),
                     ),
                   ],
                 ],
@@ -139,7 +213,7 @@ class _CreateIdeaScreenState extends State<CreateIdeaScreen> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Back to Edit'),
+                    child: const Text('Edit'),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -147,9 +221,9 @@ class _CreateIdeaScreenState extends State<CreateIdeaScreen> {
                   child: ElevatedButton(
                     onPressed: () {
                       Navigator.pop(ctx);
-                      _publishIdea();
+                      _submitIdea();
                     },
-                    child: const Text('Confirm & Publish 🚀'),
+                    child: Text(_isEditMode ? 'Save Changes' : 'Publish to MindMesh'),
                   ),
                 ),
               ],
@@ -160,63 +234,99 @@ class _CreateIdeaScreenState extends State<CreateIdeaScreen> {
     );
   }
 
-  Future<void> _publishIdea() async {
+  Future<void> _submitIdea() async {
+    if (_isSubmitting) return; // Duplicate-submit guard
     if (!_formKey.currentState!.validate()) return;
 
+    final authService = Provider.of<AuthService>(context, listen: false);
+    final ideaService = Provider.of<IdeaService>(context, listen: false);
+    final fbUser = fb.FirebaseAuth.instance.currentUser;
+    final profile = authService.currentUser;
+
+    if (fbUser == null) {
+      setState(() {
+        _publishError =
+            'You must be signed in with Firebase Authentication to publish an idea.';
+      });
+      return;
+    }
+
     setState(() {
-      _isLoading = true;
+      _isSubmitting = true;
+      _publishError = null;
     });
 
     try {
-      final authService = Provider.of<AuthService>(context, listen: false);
-      final ideaService = Provider.of<IdeaService>(context, listen: false);
+      final tags = _parsedTags();
+      final imageUrl = _imageUrlController.text.trim().isEmpty
+          ? null
+          : _imageUrlController.text.trim();
 
-      final currentUser = authService.currentUser;
-      final fbAuthUser = fb.FirebaseAuth.instance.currentUser;
-
-      final authorId = currentUser?.uid ?? fbAuthUser?.uid ?? 'guest_${DateTime.now().millisecondsSinceEpoch}';
-      final anonymousAlias = currentUser?.anonymousAlias ?? 'Cosmic Thinker #${DateTime.now().millisecond % 900 + 100}';
-
-      final tags = _tagsController.text
-          .split(',')
-          .map((t) => t.trim())
-          .where((t) => t.isNotEmpty)
-          .toList();
+      if (_isEditMode) {
+        await ideaService.updateIdea(
+          ideaId: widget.editingIdea!.id,
+          currentUserId: fbUser.uid,
+          title: _titleController.text.trim(),
+          description: _descriptionController.text.trim(),
+          category: _selectedCategory,
+          tags: tags,
+          imageUrl: imageUrl,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Idea updated in Firestore.'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+        context.pop(true);
+        return;
+      }
 
       final newIdea = IdeaModel(
         id: const Uuid().v4(),
         title: _titleController.text.trim(),
         description: _descriptionController.text.trim(),
         category: _selectedCategory,
-        authorId: authorId,
-        anonymousAlias: anonymousAlias,
+        authorId: fbUser.uid,
+        anonymousAlias: profile?.anonymousAlias ?? AuthService.generateAnonymousAlias(),
         tags: tags,
         upvotes: 0,
-        upvotedUserIds: [],
+        upvotedUserIds: const [],
         commentCount: 0,
+        imageUrl: imageUrl,
+        parentIdeaId: widget.remixParent?.id,
+        parentIdeaTitle: widget.remixParent?.title,
+        parentAuthorAlias: widget.remixParent?.anonymousAlias,
+        remixSummary: _isRemixMode ? _remixSummaryController.text.trim() : null,
+        isRemix: _isRemixMode,
         createdAt: DateTime.now(),
       );
 
       await ideaService.createIdea(newIdea);
       await _clearDraft();
+      await authService.awardAchievement(
+        _isRemixMode ? 'idea_innovator' : 'first_idea',
+        _isRemixMode ? 120 : 50,
+      );
 
       if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
-
-      context.pop();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Idea published successfully! 🚀'), backgroundColor: AppTheme.success),
+        SnackBar(
+          content: Text(_isRemixMode
+              ? 'Remix published to Firestore!'
+              : 'Idea published to Firestore!'),
+          backgroundColor: AppTheme.success,
+        ),
       );
+      context.pop(newIdea);
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _isLoading = false;
+        _publishError = 'Firestore write failed: $e';
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error publishing idea: $e'), backgroundColor: AppTheme.error),
-      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -225,202 +335,304 @@ class _CreateIdeaScreenState extends State<CreateIdeaScreen> {
     _titleController.dispose();
     _descriptionController.dispose();
     _tagsController.dispose();
+    _imageUrlController.dispose();
+    _remixSummaryController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final authService = Provider.of<AuthService>(context);
-    final userAlias = authService.currentUser?.anonymousAlias ?? 'Cosmic Thinker #408';
+    final auth = Provider.of<AuthService>(context);
+    final alias = auth.currentUser?.anonymousAlias ?? 'Loading anonymous alias...';
 
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
-        title: const Text('Share an Idea'),
+        title: Text(
+          _isEditMode
+              ? 'Edit Idea'
+              : (_isRemixMode ? 'Remix Idea' : 'Share an Idea'),
+        ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.save_outlined),
-            tooltip: 'Save Draft',
-            onPressed: _saveDraft,
-          ),
+          if (!_isEditMode && !_isRemixMode)
+            TextButton.icon(
+              onPressed: _saveDraft,
+              icon: const Icon(Icons.save_outlined, size: 18),
+              label: const Text('Save Draft'),
+            ),
+          const SizedBox(width: 8),
         ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Creative Header Banner
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [AppTheme.primary, AppTheme.deepIndigo],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppTheme.primary.withValues(alpha: 0.3),
-                        blurRadius: 15,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: const [
-                            Text(
-                              'Unleash Your Creativity ✨',
-                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                            SizedBox(height: 6),
-                            Text(
-                              'Share your thoughts anonymously with the global community.',
-                              style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_isRemixMode) ...[
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppTheme.secondarySoft,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: AppTheme.secondary.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.alt_route_rounded,
+                                color: AppTheme.secondary),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Remixing "${widget.remixParent!.title}" by ${widget.remixParent!.anonymousAlias}. Attribution will be linked automatically.',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF0F766E),
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      const Text('💡', style: TextStyle(fontSize: 44)),
+                      const SizedBox(height: 16),
                     ],
-                  ),
-                ),
-                const SizedBox(height: 24),
 
-                // Anonymous Identity Preview Card
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
-                  ),
-                  child: Row(
-                    children: [
-                      const CircleAvatar(
-                        radius: 18,
-                        backgroundColor: AppTheme.primary,
-                        child: Text('🥷', style: TextStyle(fontSize: 16)),
-                      ),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    // Anonymous identity confirmation bar
+                    PremiumGlassCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
                         children: [
-                          const Text('Publishing as Anonymous:', style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                          const SizedBox(height: 2),
-                          Text(userAlias, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.primary)),
+                          MindMeshAvatar(seed: alias, radius: 18),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Publishing Anonymously As',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppTheme.textSubtle,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  alias,
+                                  style: const TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.verified_user_outlined,
+                            color: AppTheme.secondary,
+                            size: 20,
+                          ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                // Title Input
-                TextFormField(
-                  controller: _titleController,
-                  decoration: const InputDecoration(
-                    labelText: 'Idea Title',
-                    hintText: 'e.g., Decentralized campus study groups',
-                    prefixIcon: Icon(Icons.title_rounded, color: AppTheme.primary),
-                  ),
-                  validator: (value) => value == null || value.isEmpty ? 'Please enter a title' : null,
-                ),
-                const SizedBox(height: 20),
-
-                // Category Selector
-                const Text('Select Category', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.textMain)),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedCategory,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.category_rounded, color: AppTheme.primary),
-                  ),
-                  items: AppConstants.categories.map((category) {
-                    return DropdownMenuItem(
-                      value: category,
-                      child: Text('${AppConstants.categoryIcons[category]} $category'),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() {
-                        _selectedCategory = value;
-                      });
-                    }
-                  },
-                ),
-                const SizedBox(height: 20),
-
-                // Description Input
-                TextFormField(
-                  controller: _descriptionController,
-                  maxLines: 6,
-                  decoration: const InputDecoration(
-                    labelText: 'Description',
-                    hintText: 'Describe your idea, the problem it solves, and potential impact...',
-                    alignLabelWithHint: true,
-                  ),
-                  validator: (value) => value == null || value.isEmpty ? 'Please enter a description' : null,
-                ),
-                const SizedBox(height: 20),
-
-                // Tags Input
-                TextFormField(
-                  controller: _tagsController,
-                  decoration: const InputDecoration(
-                    labelText: 'Tags (comma separated)',
-                    hintText: 'e.g., education, students, collaboration',
-                    prefixIcon: Icon(Icons.tag_rounded, color: AppTheme.primary),
-                  ),
-                ),
-                const SizedBox(height: 36),
-
-                // Action Buttons Row
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _showPreviewModal,
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 52),
-                          side: const BorderSide(color: AppTheme.primary, width: 1.5),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                        ),
-                        child: const Text('Preview Idea', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.primary)),
-                      ),
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      flex: 2,
-                      child: ElevatedButton(
-                        onPressed: _isLoading ? null : _publishIdea,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          elevation: 4,
-                          shadowColor: AppTheme.primary.withValues(alpha: 0.4),
+                    const SizedBox(height: 18),
+
+                    if (_publishError != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppTheme.errorSoft,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppTheme.error.withValues(alpha: 0.35),
+                          ),
                         ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                width: 24,
-                                height: 24,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                              )
-                            : const Text('Publish 🚀', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.error_outline_rounded,
+                                color: AppTheme.error),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _publishError!,
+                                style: const TextStyle(
+                                  color: AppTheme.error,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+
+                    PremiumGlassCard(
+                      padding: const EdgeInsets.all(22),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextFormField(
+                            controller: _titleController,
+                            maxLength: 120,
+                            decoration: const InputDecoration(
+                              labelText: 'Idea Title',
+                              hintText:
+                                  'e.g., Peer-verified campus study room matching network',
+                              prefixIcon: Icon(Icons.title_rounded,
+                                  color: AppTheme.primary),
+                            ),
+                            validator: (v) {
+                              if (v == null || v.trim().length < 3) {
+                                return 'Enter a clear title (at least 3 characters).';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 14),
+                          DropdownButtonFormField<String>(
+                            initialValue: _selectedCategory,
+                            decoration: const InputDecoration(
+                              labelText: 'Category',
+                              prefixIcon: Icon(Icons.category_outlined,
+                                  color: AppTheme.primary),
+                            ),
+                            items: AppConstants.categories.map((cat) {
+                              return DropdownMenuItem(
+                                value: cat,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      AppConstants.iconForCategory(cat),
+                                      size: 16,
+                                      color: AppConstants.colorForCategory(cat),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(cat),
+                                  ],
+                                ),
+                              );
+                            }).toList(),
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() => _selectedCategory = v);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            controller: _descriptionController,
+                            maxLines: 6,
+                            maxLength: 2000,
+                            decoration: const InputDecoration(
+                              labelText: 'Description',
+                              hintText:
+                                  'Explain the problem, how your idea works, and who benefits...',
+                              alignLabelWithHint: true,
+                            ),
+                            validator: (v) {
+                              if (v == null || v.trim().length < 10) {
+                                return 'Please describe your idea in at least 10 characters.';
+                              }
+                              return null;
+                            },
+                          ),
+                          if (_isRemixMode) ...[
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _remixSummaryController,
+                              maxLines: 2,
+                              decoration: const InputDecoration(
+                                labelText: 'What did you improve in this remix?',
+                                hintText:
+                                    'Summarize what makes this branch new or stronger...',
+                                prefixIcon: Icon(Icons.alt_route_rounded,
+                                    color: AppTheme.secondary),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            controller: _tagsController,
+                            decoration: const InputDecoration(
+                              labelText: 'Tags (comma separated)',
+                              hintText: 'ai, sustainability, campus, mobile',
+                              prefixIcon:
+                                  Icon(Icons.tag_rounded, color: AppTheme.primary),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            controller: _imageUrlController,
+                            decoration: const InputDecoration(
+                              labelText: 'Cover Image URL (optional)',
+                              hintText: 'https://...',
+                              prefixIcon: Icon(Icons.image_outlined,
+                                  color: AppTheme.primary),
+                            ),
+                            validator: (v) {
+                              if (v == null || v.trim().isEmpty) return null;
+                              final uri = Uri.tryParse(v.trim());
+                              if (uri == null ||
+                                  !(uri.isScheme('http') || uri.isScheme('https'))) {
+                                return 'Enter a valid http(s) image URL or leave blank.';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 24),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _isSubmitting ? null : _showPreview,
+                                  icon: const Icon(Icons.visibility_outlined,
+                                      size: 18),
+                                  label: const Text('Preview'),
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                flex: 2,
+                                child: ElevatedButton.icon(
+                                  onPressed: _isSubmitting ? null : _submitIdea,
+                                  icon: _isSubmitting
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.publish_rounded,
+                                          size: 18),
+                                  label: Text(
+                                    _isEditMode
+                                        ? 'Save Changes'
+                                        : (_isRemixMode
+                                            ? 'Publish Remix'
+                                            : 'Publish Idea'),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

@@ -6,6 +6,7 @@ class CommentModel {
   final String authorId;
   final String anonymousAlias;
   final String content;
+  final String? parentCommentId;
   final DateTime createdAt;
 
   CommentModel({
@@ -14,6 +15,7 @@ class CommentModel {
     required this.authorId,
     required this.anonymousAlias,
     required this.content,
+    this.parentCommentId,
     required this.createdAt,
   });
 
@@ -24,18 +26,20 @@ class CommentModel {
       'authorId': authorId,
       'anonymousAlias': anonymousAlias,
       'content': content,
+      'parentCommentId': parentCommentId,
       'createdAt': Timestamp.fromDate(createdAt),
     };
   }
 
   factory CommentModel.fromFirestore(DocumentSnapshot doc) {
-    Map<String, dynamic> data = doc.data() as Map<String, dynamic>;
+    final data = (doc.data() as Map<String, dynamic>?) ?? {};
     return CommentModel(
       id: doc.id,
       ideaId: data['ideaId'] ?? '',
       authorId: data['authorId'] ?? '',
       anonymousAlias: data['anonymousAlias'] ?? 'Anonymous Contributor',
       content: data['content'] ?? '',
+      parentCommentId: data['parentCommentId'] as String?,
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }

@@ -1,6 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
 import 'firebase_options.dart';
@@ -12,9 +11,9 @@ Future<void> main() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
-    debugPrint('Firebase initialized successfully.');
+    debugPrint('MindMesh: Firebase initialized successfully.');
   } catch (e) {
-    debugPrint('Firebase initialization warning: $e');
+    debugPrint('MindMesh: Firebase initialization error: $e');
   }
 
   runApp(const MindMeshApp());

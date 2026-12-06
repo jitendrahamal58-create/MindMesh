@@ -1,13 +1,13 @@
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../models/social_relationship_model.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/social_service.dart';
-import '../../../models/social_relationship_model.dart';
-import '../../../widgets/mindmesh_avatar.dart';
-import '../../../widgets/social_buttons.dart';
+import '../../../widgets/design_system/empty_state.dart';
 import '../../../widgets/glass_card.dart';
-import '../../../core/theme/app_theme.dart';
+import '../../../widgets/mindmesh_avatar.dart';
 
 class FollowersView extends StatelessWidget {
   const FollowersView({super.key});
@@ -16,105 +16,77 @@ class FollowersView extends StatelessWidget {
   Widget build(BuildContext context) {
     final authService = Provider.of<AuthService>(context);
     final socialService = Provider.of<SocialService>(context, listen: false);
-    final currentUser = authService.currentUser;
+    final user = authService.currentUser;
 
-    if (currentUser == null) {
-      return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
+    if (user == null) {
+      return const Center(
+          child: CircularProgressIndicator(color: AppTheme.primary));
     }
 
     return StreamBuilder<List<SocialMemberModel>>(
-      stream: socialService.getFollowersStream(currentUser.uid),
+      stream: socialService.getFollowersStream(user.uid),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
+          return const Center(
+              child: CircularProgressIndicator(color: AppTheme.primary));
         }
 
         final followers = snapshot.data ?? [];
-
         if (followers.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text('👥', style: TextStyle(fontSize: 48)),
-                const SizedBox(height: 12),
-                const Text(
-                  'No followers yet',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Share innovative ideas to attract anonymous followers!',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
-                ),
-              ],
-            ),
+          return const MindMeshEmptyState(
+            icon: Icons.people_outline_rounded,
+            title: 'No followers yet',
+            subtitle:
+                'Publish compelling anonymous ideas and engage in discussions to attract followers.',
           );
         }
 
-        return ListView.builder(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        return ListView.separated(
+          padding: const EdgeInsets.all(20),
           itemCount: followers.length,
-          itemBuilder: (context, index) {
-            final member = followers[index];
-            return PremiumGlassCard(
-              margin: const EdgeInsets.only(bottom: 12),
-              onTap: () => context.push('/user-profile/${member.uid}'),
-              child: Row(
-                children: [
-                  MindMeshAvatar(seed: member.avatarSeed, radius: 24),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          member.anonymousAlias,
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textMain),
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (context, i) {
+            final member = followers[i];
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 880),
+                child: PremiumGlassCard(
+                  onTap: () => context.push('/user-profile/${member.uid}'),
+                  child: Row(
+                    children: [
+                      MindMeshAvatar(seed: member.avatarSeed, radius: 22),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              member.anonymousAlias,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                                color: AppTheme.deepIndigo,
+                              ),
+                            ),
+                            Text(
+                              member.bio.isNotEmpty
+                                  ? member.bio
+                                  : 'Following your ideas',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppTheme.textMuted,
+                              ),
+                            ),
+                          ],
                         ),
-                        if (member.bio.isNotEmpty)
-                          Text(
-                            member.bio,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
-                          ),
-                      ],
-                    ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded,
+                          color: AppTheme.textSubtle),
+                    ],
                   ),
-                  StreamBuilder<SocialRelationType>(
-                    stream: socialService.getRelationshipStatusStream(
-                      currentUserId: currentUser.uid,
-                      targetUserId: member.uid,
-                    ),
-                    builder: (context, statusSnapshot) {
-                      final status = statusSnapshot.data ?? SocialRelationType.none;
-                      final isFollowingBack = status == SocialRelationType.following || status == SocialRelationType.friends;
-
-                      return FollowButton(
-                        isFollowing: isFollowingBack,
-                        isCompact: true,
-                        onPressed: () async {
-                          if (isFollowingBack) {
-                            await socialService.unfollowUser(
-                              currentUserId: currentUser.uid,
-                              targetUserId: member.uid,
-                            );
-                          } else {
-                            await socialService.followUser(
-                              currentUserId: currentUser.uid,
-                              currentUserAlias: currentUser.anonymousAlias,
-                              currentUserAvatarSeed: currentUser.avatarSeed,
-                              targetUserId: member.uid,
-                              targetUserAlias: member.anonymousAlias,
-                              targetUserAvatarSeed: member.avatarSeed,
-                            );
-                          }
-                        },
-                      );
-                    },
-                  ),
-                ],
+                ),
               ),
             );
           },

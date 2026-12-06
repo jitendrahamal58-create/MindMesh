@@ -1,287 +1,431 @@
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart' as fb;
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:convert';
-import '../models/idea_model.dart';
-import '../models/comment_model.dart';
 import '../core/constants/app_constants.dart';
+import '../models/comment_model.dart';
+import '../models/community_group_model.dart';
+import '../models/idea_model.dart';
 
 class IdeaService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  static const String _localIdeasKey = 'local_mindmesh_ideas_v2';
+  final FirebaseStorage _storage = FirebaseStorage.instance;
 
-  static final List<IdeaModel> _defaultSeedIdeas = [
-    IdeaModel(
-      id: 'seed_idea_1',
-      title: 'Decentralized Anonymous Peer Mentorship Platform',
-      description: 'An AI-matched collaborative network where students and professionals exchange skill feedback without identity bias, focusing purely on work quality.',
-      category: 'Technology',
-      authorId: 'seed_author_1',
-      anonymousAlias: 'Cosmic Pioneer #802',
-      tags: ['ai', 'education', 'decentralized'],
-      upvotes: 42,
-      upvotedUserIds: ['seed_user_1'],
-      commentCount: 8,
-      createdAt: DateTime.now().subtract(const Duration(hours: 3)),
-    ),
-    IdeaModel(
-      id: 'seed_idea_2',
-      title: 'AI-Powered Micro-Grant Funding for Student Creators',
-      description: 'An open algorithmic evaluation engine that allocates small grants (\$100-\$1000) to promising student brainstorming projects based on community upvotes and technical feasibility.',
-      category: 'Innovation',
-      authorId: 'seed_author_2',
-      anonymousAlias: 'Silent Creator #419',
-      tags: ['funding', 'innovation', 'students'],
-      upvotes: 89,
-      upvotedUserIds: [],
-      commentCount: 14,
-      createdAt: DateTime.now().subtract(const Duration(hours: 6)),
-    ),
-    IdeaModel(
-      id: 'seed_idea_3',
-      title: 'Open Source Sustainable Design Systems for Eco Packaging',
-      description: 'A global repository of zero-waste biodegradable packaging blueprints that local manufacturers can print using local organic materials.',
-      category: 'Environment',
-      authorId: 'seed_author_3',
-      anonymousAlias: 'Blue Thinker #903',
-      tags: ['sustainability', 'eco', 'design'],
-      upvotes: 64,
-      upvotedUserIds: [],
-      commentCount: 5,
-      createdAt: DateTime.now().subtract(const Duration(hours: 12)),
-    ),
-    IdeaModel(
-      id: 'seed_idea_4',
-      title: 'Gamified Focus & Deep Work Brainstorming Hub',
-      description: 'A virtual study hall combining pomodoro sprint timers with anonymous micro-brainstorming breaks where users solve quick creative puzzles together.',
-      category: 'Education',
-      authorId: 'seed_author_4',
-      anonymousAlias: 'Future Explorer #112',
-      tags: ['productivity', 'gamification', 'focus'],
-      upvotes: 31,
-      upvotedUserIds: [],
-      commentCount: 3,
-      createdAt: DateTime.now().subtract(const Duration(days: 1)),
-    ),
-  ];
+  /// Stream real Firestore ideas with pagination limit.
+  /// Never merges fake seed ideas into production feeds.
+  Stream<List<IdeaModel>> getIdeasStream({
+    String? category,
+    String sortBy = 'recent', // 'recent', 'likes', 'discussed'
+    int limit = 40,
+  }) {
+    Query<Map<String, dynamic>> query =
+        _firestore.collection(AppConstants.ideasCollection);
 
-  // Stream all ideas with Firestore + Local SharedPreferences fallback & seed initialization
-  Stream<List<IdeaModel>> getIdeasStream({String? category}) async* {
-    // Yield local or default seed ideas immediately for instant UI response
-    var initialIdeas = await _getLocalIdeas(category: category);
-    if (initialIdeas.isEmpty) {
-      initialIdeas = _defaultSeedIdeas;
-      if (category != null && category != 'All') {
-        initialIdeas = initialIdeas.where((i) => i.category.toLowerCase() == category.toLowerCase()).toList();
-      }
+    if (category != null && category != 'All') {
+      query = query.where('category', isEqualTo: category);
     }
-    yield initialIdeas;
 
-    // Listen to Firestore stream
-    try {
-      await for (var snapshot in _firestore.collection(AppConstants.ideasCollection).snapshots()) {
-        try {
-          var firestoreIdeas = snapshot.docs.map((doc) => IdeaModel.fromFirestore(doc)).toList();
-          var localIdeas = await _getLocalIdeas(category: category);
+    query = query.limit(limit);
 
-          // Merge default seed ideas, local ideas, and firestore ideas
-          final Map<String, IdeaModel> mergedMap = {};
-          for (var idea in _defaultSeedIdeas) {
-            mergedMap[idea.id] = idea;
-          }
-          for (var idea in firestoreIdeas) {
-            mergedMap[idea.id] = idea;
-          }
-          for (var idea in localIdeas) {
-            mergedMap[idea.id] = idea;
-          }
+    return query.snapshots().map((snapshot) {
+      final ideas = snapshot.docs
+          .map((doc) => IdeaModel.fromFirestore(doc))
+          .toList();
 
-          var allIdeas = mergedMap.values.toList();
-
-          // Filter by category if specified and not 'All'
-          if (category != null && category != 'All') {
-            allIdeas = allIdeas.where((idea) => idea.category.toLowerCase() == category.toLowerCase()).toList();
-          }
-
-          // Sort by creation date descending (newest first)
-          allIdeas.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-          yield allIdeas;
-        } catch (e) {
-          debugPrint('IdeaService Error parsing firestore snapshot: $e');
-        }
+      switch (sortBy) {
+        case 'likes':
+          ideas.sort((a, b) => b.upvotes.compareTo(a.upvotes));
+          break;
+        case 'discussed':
+          ideas.sort((a, b) => b.commentCount.compareTo(a.commentCount));
+          break;
+        default:
+          ideas.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       }
-    } catch (e) {
-      debugPrint('IdeaService Stream error (falling back to local): $e');
-      yield initialIdeas;
-    }
-  }
-
-  Future<List<IdeaModel>> _getLocalIdeas({String? category}) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final List<String> jsonList = prefs.getStringList(_localIdeasKey) ?? [];
-      var ideas = jsonList.map((str) {
-        try {
-          final map = jsonDecode(str);
-          return IdeaModel(
-            id: map['id'] ?? '',
-            title: map['title'] ?? '',
-            description: map['description'] ?? '',
-            category: map['category'] ?? 'Technology',
-            authorId: map['authorId'] ?? '',
-            anonymousAlias: map['anonymousAlias'] ?? 'Anonymous Thinker',
-            tags: List<String>.from(map['tags'] ?? []),
-            upvotes: map['upvotes'] ?? 0,
-            upvotedUserIds: List<String>.from(map['upvotedUserIds'] ?? []),
-            commentCount: map['commentCount'] ?? 0,
-            createdAt: map['createdAt'] != null ? DateTime.parse(map['createdAt']) : DateTime.now(),
-          );
-        } catch (e) {
-          return null;
-        }
-      }).whereType<IdeaModel>().toList();
-
-      if (category != null && category != 'All') {
-        ideas = ideas.where((idea) => idea.category.toLowerCase() == category.toLowerCase()).toList();
-      }
-      ideas.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return ideas;
-    } catch (e) {
-      debugPrint('Error loading local ideas: $e');
-      return [];
-    }
+    });
   }
 
-  Future<void> _saveIdeaLocally(IdeaModel idea) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      List<String> jsonList = prefs.getStringList(_localIdeasKey) ?? [];
-
-      final ideaMap = {
-        'id': idea.id,
-        'title': idea.title,
-        'description': idea.description,
-        'category': idea.category,
-        'authorId': idea.authorId,
-        'anonymousAlias': idea.anonymousAlias,
-        'tags': idea.tags,
-        'upvotes': idea.upvotes,
-        'upvotedUserIds': idea.upvotedUserIds,
-        'commentCount': idea.commentCount,
-        'createdAt': idea.createdAt.toIso8601String(),
-      };
-
-      jsonList.removeWhere((str) {
-        try {
-          return jsonDecode(str)['id'] == idea.id;
-        } catch (_) {
-          return false;
-        }
-      });
-
-      jsonList.add(jsonEncode(ideaMap));
-      await prefs.setStringList(_localIdeasKey, jsonList);
-      debugPrint('IdeaService: Idea saved locally to SharedPreferences successfully.');
-    } catch (e) {
-      debugPrint('Error saving idea locally: $e');
-    }
+  Stream<IdeaModel?> getIdeaByIdStream(String ideaId) {
+    return _firestore
+        .collection(AppConstants.ideasCollection)
+        .doc(ideaId)
+        .snapshots()
+        .map((doc) => doc.exists ? IdeaModel.fromFirestore(doc) : null);
   }
 
-  // Create an idea with Firestore write + Local SharedPreferences fallback
+  Stream<List<IdeaModel>> getIdeasByAuthorStream(String authorId, {int limit = 30}) {
+    return _firestore
+        .collection(AppConstants.ideasCollection)
+        .where('authorId', isEqualTo: authorId)
+        .limit(limit)
+        .snapshots()
+        .map((snapshot) {
+      final list = snapshot.docs.map((d) => IdeaModel.fromFirestore(d)).toList();
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  Stream<List<IdeaModel>> getRemixesStream(String parentIdeaId) {
+    return _firestore
+        .collection(AppConstants.ideasCollection)
+        .where('parentIdeaId', isEqualTo: parentIdeaId)
+        .limit(25)
+        .snapshots()
+        .map((snapshot) {
+      final list = snapshot.docs.map((d) => IdeaModel.fromFirestore(d)).toList();
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  /// Efficient keyword-indexed search with bounded limit.
+  Future<List<IdeaModel>> searchIdeas({
+    required String queryText,
+    String? category,
+    int limit = 30,
+  }) async {
+    final cleaned = queryText.trim().toLowerCase();
+    if (cleaned.isEmpty) {
+      Query<Map<String, dynamic>> q =
+          _firestore.collection(AppConstants.ideasCollection);
+      if (category != null && category != 'All') {
+        q = q.where('category', isEqualTo: category);
+      }
+      final snap = await q.limit(limit).get();
+      return snap.docs.map((d) => IdeaModel.fromFirestore(d)).toList();
+    }
+
+    final firstToken = cleaned.split(RegExp(r'\s+')).first;
+    Query<Map<String, dynamic>> keywordQuery = _firestore
+        .collection(AppConstants.ideasCollection)
+        .where('searchKeywords', arrayContains: firstToken)
+        .limit(limit);
+
+    final keywordSnap = await keywordQuery.get();
+    var results =
+        keywordSnap.docs.map((d) => IdeaModel.fromFirestore(d)).toList();
+
+    // Fallback bounded scan for older docs created before searchKeywords existed
+    if (results.isEmpty) {
+      Query<Map<String, dynamic>> bounded =
+          _firestore.collection(AppConstants.ideasCollection).limit(60);
+      final snap = await bounded.get();
+      results = snap.docs
+          .map((d) => IdeaModel.fromFirestore(d))
+          .where((idea) =>
+              idea.title.toLowerCase().contains(cleaned) ||
+              idea.description.toLowerCase().contains(cleaned) ||
+              idea.category.toLowerCase().contains(cleaned) ||
+              idea.anonymousAlias.toLowerCase().contains(cleaned) ||
+              idea.tags.any((t) => t.toLowerCase().contains(cleaned)))
+          .toList();
+    }
+
+    if (category != null && category != 'All') {
+      results = results
+          .where((i) => i.category.toLowerCase() == category.toLowerCase())
+          .toList();
+    }
+    return results;
+  }
+
+  /// Uploads an image attachment to Firebase Storage under user-owned path.
+  Future<String> uploadIdeaImage({
+    required String userId,
+    required String ideaId,
+    required Uint8List bytes,
+    String contentType = 'image/jpeg',
+  }) async {
+    final ext = contentType.contains('png') ? 'png' : 'jpg';
+    final ref = _storage.ref().child('idea_images/$userId/$ideaId.$ext');
+    final task = await ref.putData(
+      bytes,
+      SettableMetadata(contentType: contentType),
+    );
+    return task.ref.getDownloadURL();
+  }
+
+  /// Publishes a real idea to Cloud Firestore.
+  /// Strictly requires authenticated Firebase Auth user and NEVER hides write errors.
   Future<void> createIdea(IdeaModel idea) async {
-    await _saveIdeaLocally(idea);
+    final fbUser = fb.FirebaseAuth.instance.currentUser;
+    if (fbUser == null) {
+      throw StateError(
+        'Authentication required. Please sign in before publishing an idea.',
+      );
+    }
+    if (idea.authorId != fbUser.uid) {
+      throw StateError('Author ID mismatch with authenticated session.');
+    }
+    if (idea.title.trim().length < 3) {
+      throw ArgumentError('Idea title must be at least 3 characters.');
+    }
+    if (idea.description.trim().length < 10) {
+      throw ArgumentError('Idea description must be at least 10 characters.');
+    }
 
-    try {
-      debugPrint('IdeaService: Attempting Firestore write for idea ID: ${idea.id}');
-      await _firestore.collection(AppConstants.ideasCollection).doc(idea.id).set(idea.toJson());
-      debugPrint('IdeaService: Idea successfully written to Firestore.');
-    } catch (e) {
-      debugPrint('IdeaService Firestore write warning (saved locally successfully): $e');
+    final docRef =
+        _firestore.collection(AppConstants.ideasCollection).doc(idea.id);
+    final payload = {
+      ...idea.toJson(),
+      'createdAt': FieldValue.serverTimestamp(),
+    };
+
+    if (idea.isRemix && idea.parentIdeaId != null && idea.parentIdeaId!.isNotEmpty) {
+      final parentRef = _firestore
+          .collection(AppConstants.ideasCollection)
+          .doc(idea.parentIdeaId);
+      final batch = _firestore.batch();
+      batch.set(docRef, payload);
+      batch.update(parentRef, {'remixCount': FieldValue.increment(1)});
+      await batch.commit();
+    } else {
+      await docRef.set(payload);
     }
   }
 
-  // Upvote or remove upvote
-  Future<void> toggleUpvote(String ideaId, String userId) async {
-    try {
-      final docRef = _firestore.collection(AppConstants.ideasCollection).doc(ideaId);
-      final snapshot = await docRef.get();
-      if (snapshot.exists) {
-        final idea = IdeaModel.fromFirestore(snapshot);
-        List<String> upvotedUsers = List.from(idea.upvotedUserIds);
-        int upvotes = idea.upvotes;
+  Future<void> updateIdea({
+    required String ideaId,
+    required String currentUserId,
+    required String title,
+    required String description,
+    required String category,
+    required List<String> tags,
+    String? imageUrl,
+  }) async {
+    final docRef = _firestore.collection(AppConstants.ideasCollection).doc(ideaId);
+    final snap = await docRef.get();
+    if (!snap.exists) throw StateError('Idea not found.');
+    final existing = IdeaModel.fromFirestore(snap);
+    if (existing.authorId != currentUserId) {
+      throw StateError('Only the idea author can edit this idea.');
+    }
 
-        if (upvotedUsers.contains(userId)) {
-          upvotedUsers.remove(userId);
-          upvotes -= 1;
-        } else {
-          upvotedUsers.add(userId);
-          upvotes += 1;
-        }
+    await docRef.update({
+      'title': title.trim(),
+      'description': description.trim(),
+      'category': category,
+      'tags': tags,
+      'searchKeywords': IdeaModel.buildSearchKeywords(
+        title: title.trim(),
+        category: category,
+        tags: tags,
+      ),
+      if (imageUrl != null) 'imageUrl': imageUrl,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
 
-        await docRef.update({
-          'upvotes': upvotes < 0 ? 0 : upvotes,
-          'upvotedUserIds': upvotedUsers,
-        });
+  Future<void> deleteIdea({
+    required String ideaId,
+    required String currentUserId,
+    bool isAdmin = false,
+  }) async {
+    final docRef = _firestore.collection(AppConstants.ideasCollection).doc(ideaId);
+    final snap = await docRef.get();
+    if (!snap.exists) return;
+    final existing = IdeaModel.fromFirestore(snap);
+    if (!isAdmin && existing.authorId != currentUserId) {
+      throw StateError('You do not have permission to delete this idea.');
+    }
+    await docRef.delete();
+  }
+
+  /// Transactional upvote toggle preventing race conditions & duplicate likes.
+  Future<bool> toggleUpvote(String ideaId, String userId) async {
+    final docRef = _firestore.collection(AppConstants.ideasCollection).doc(ideaId);
+    return _firestore.runTransaction<bool>((tx) async {
+      final snap = await tx.get(docRef);
+      if (!snap.exists) throw StateError('Idea no longer exists.');
+      final idea = IdeaModel.fromFirestore(snap);
+      final upvotedUsers = List<String>.from(idea.upvotedUserIds);
+      final alreadyUpvoted = upvotedUsers.contains(userId);
+
+      if (alreadyUpvoted) {
+        upvotedUsers.remove(userId);
+      } else {
+        upvotedUsers.add(userId);
       }
-    } catch (e) {
-      debugPrint('IdeaService Error toggling upvote: $e');
-    }
+
+      tx.update(docRef, {
+        'upvotes': upvotedUsers.length,
+        'upvotedUserIds': upvotedUsers,
+      });
+      return !alreadyUpvoted;
+    });
   }
 
-  // Toggle Bookmark
-  Future<void> toggleBookmark(String userId, String ideaId) async {
-    try {
-      final userRef = _firestore.collection(AppConstants.usersCollection).doc(userId);
-      final snapshot = await userRef.get();
-      if (snapshot.exists) {
-        List<String> bookmarks = List<String>.from(snapshot.data()?['bookmarkedIdeaIds'] ?? []);
-        if (bookmarks.contains(ideaId)) {
-          bookmarks.remove(ideaId);
-        } else {
-          bookmarks.add(ideaId);
-        }
+  Future<void> reactToIdea(String ideaId, String reactionKey) async {
+    if (!['inspired', 'genius', 'creative'].contains(reactionKey)) return;
+    final docRef = _firestore.collection(AppConstants.ideasCollection).doc(ideaId);
+    await docRef.update({
+      'reactions.$reactionKey': FieldValue.increment(1),
+    });
+  }
 
-        await userRef.update({'bookmarkedIdeaIds': bookmarks});
+  Future<bool> toggleBookmark(String userId, String ideaId) async {
+    final userRef = _firestore.collection(AppConstants.usersCollection).doc(userId);
+    return _firestore.runTransaction<bool>((tx) async {
+      final snap = await tx.get(userRef);
+      if (!snap.exists) throw StateError('User profile not found.');
+      final bookmarks =
+          List<String>.from(snap.data()?['bookmarkedIdeaIds'] ?? []);
+      final isNowSaved = !bookmarks.contains(ideaId);
+      if (isNowSaved) {
+        bookmarks.add(ideaId);
+      } else {
+        bookmarks.remove(ideaId);
       }
-    } catch (e) {
-      debugPrint('IdeaService Error toggling bookmark: $e');
-    }
+      tx.update(userRef, {'bookmarkedIdeaIds': bookmarks});
+      return isNowSaved;
+    });
   }
 
-  // Comments stream
+  // Saved Collections CRUD
+  Stream<List<SavedCollectionModel>> getSavedCollectionsStream(String userId) {
+    return _firestore
+        .collection(AppConstants.usersCollection)
+        .doc(userId)
+        .collection(AppConstants.savedCollectionsSubcollection)
+        .snapshots()
+        .map((snap) {
+      final list =
+          snap.docs.map((d) => SavedCollectionModel.fromFirestore(d)).toList();
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  Future<void> createSavedCollection(String userId, String name) async {
+    final docRef = _firestore
+        .collection(AppConstants.usersCollection)
+        .doc(userId)
+        .collection(AppConstants.savedCollectionsSubcollection)
+        .doc();
+    await docRef.set({
+      'id': docRef.id,
+      'name': name.trim(),
+      'ideaIds': <String>[],
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> toggleIdeaInCollection(
+    String userId,
+    String collectionId,
+    String ideaId,
+  ) async {
+    final ref = _firestore
+        .collection(AppConstants.usersCollection)
+        .doc(userId)
+        .collection(AppConstants.savedCollectionsSubcollection)
+        .doc(collectionId);
+    await _firestore.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      if (!snap.exists) return;
+      final ids = List<String>.from(snap.data()?['ideaIds'] ?? []);
+      if (ids.contains(ideaId)) {
+        ids.remove(ideaId);
+      } else {
+        ids.add(ideaId);
+      }
+      tx.update(ref, {'ideaIds': ids});
+    });
+  }
+
+  Future<void> deleteSavedCollection(String userId, String collectionId) async {
+    await _firestore
+        .collection(AppConstants.usersCollection)
+        .doc(userId)
+        .collection(AppConstants.savedCollectionsSubcollection)
+        .doc(collectionId)
+        .delete();
+  }
+
+  // Comments & Replies
   Stream<List<CommentModel>> getCommentsStream(String ideaId) {
     return _firestore
         .collection(AppConstants.commentsCollection)
         .where('ideaId', isEqualTo: ideaId)
+        .limit(100)
         .snapshots()
         .map((snapshot) {
-      try {
-        var comments = snapshot.docs.map((doc) => CommentModel.fromFirestore(doc)).toList();
-        comments.sort((a, b) => a.createdAt.compareTo(b.createdAt));
-        return comments;
-      } catch (e) {
-        debugPrint('IdeaService Error parsing comments stream: $e');
-        return <CommentModel>[];
-      }
+      final comments = snapshot.docs
+          .map((doc) => CommentModel.fromFirestore(doc))
+          .toList();
+      comments.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      return comments;
     });
   }
 
-  // Add comment
   Future<void> addComment(CommentModel comment) async {
-    try {
-      await _firestore.collection(AppConstants.commentsCollection).doc(comment.id).set(comment.toJson());
-
-      // Increment comment count on idea
-      final ideaRef = _firestore.collection(AppConstants.ideasCollection).doc(comment.ideaId);
-      final snapshot = await ideaRef.get();
-      if (snapshot.exists) {
-        int currentCount = snapshot.data()?['commentCount'] ?? 0;
-        await ideaRef.update({'commentCount': currentCount + 1});
-      }
-    } catch (e) {
-      debugPrint('IdeaService Error adding comment: $e');
-      rethrow;
+    final fbUser = fb.FirebaseAuth.instance.currentUser;
+    if (fbUser == null) {
+      throw StateError('Please sign in to post a comment.');
     }
+    if (comment.content.trim().isEmpty) {
+      throw ArgumentError('Comment cannot be empty.');
+    }
+
+    final commentRef =
+        _firestore.collection(AppConstants.commentsCollection).doc(comment.id);
+    final ideaRef =
+        _firestore.collection(AppConstants.ideasCollection).doc(comment.ideaId);
+
+    final batch = _firestore.batch();
+    batch.set(commentRef, {
+      ...comment.toJson(),
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    batch.update(ideaRef, {'commentCount': FieldValue.increment(1)});
+    await batch.commit();
+  }
+
+  Future<void> deleteComment(CommentModel comment, String currentUserId) async {
+    if (comment.authorId != currentUserId) {
+      throw StateError('You can only delete your own comments.');
+    }
+    final commentRef =
+        _firestore.collection(AppConstants.commentsCollection).doc(comment.id);
+    final ideaRef =
+        _firestore.collection(AppConstants.ideasCollection).doc(comment.ideaId);
+    final batch = _firestore.batch();
+    batch.delete(commentRef);
+    batch.update(ideaRef, {'commentCount': FieldValue.increment(-1)});
+    await batch.commit();
+  }
+
+  /// Compute real related ideas based on shared tags, category, or remix lineage.
+  static List<IdeaModel> findRelatedIdeas(
+    IdeaModel target,
+    List<IdeaModel> pool, {
+    int maxResults = 4,
+  }) {
+    final targetTags = target.tags.map((t) => t.toLowerCase()).toSet();
+    final scored = <MapEntry<IdeaModel, int>>[];
+
+    for (final candidate in pool) {
+      if (candidate.id == target.id) continue;
+      int score = 0;
+      if (candidate.parentIdeaId == target.id ||
+          target.parentIdeaId == candidate.id) {
+        score += 10;
+      }
+      if (candidate.category.toLowerCase() == target.category.toLowerCase()) {
+        score += 3;
+      }
+      final candTags = candidate.tags.map((t) => t.toLowerCase()).toSet();
+      score += targetTags.intersection(candTags).length * 4;
+
+      if (score > 0) {
+        scored.add(MapEntry(candidate, score));
+      }
+    }
+
+    scored.sort((a, b) => b.value.compareTo(a.value));
+    return scored.take(maxResults).map((e) => e.key).toList();
   }
 }
