@@ -7,7 +7,9 @@ import '../../widgets/design_system/mindmesh_logo.dart';
 import '../../widgets/glass_card.dart';
 
 class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({super.key});
+  final String? initialAlias;
+
+  const RegisterScreen({super.key, this.initialAlias});
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -16,15 +18,21 @@ class RegisterScreen extends StatefulWidget {
 class _RegisterScreenState extends State<RegisterScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
-  final _aliasController = TextEditingController(
-    text: AuthService.generateAnonymousAlias(),
-  );
+  late final TextEditingController _aliasController;
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _aliasController = TextEditingController(
+      text: widget.initialAlias ?? AuthService.generateAnonymousAlias(),
+    );
+  }
 
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
@@ -222,8 +230,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         const Text(
                           'Already have an account? ',
