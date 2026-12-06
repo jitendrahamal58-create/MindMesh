@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "461295810237",
+    "project_id": "mindmesh-c2421",
+    "storage_bucket": "mindmesh-c2421.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:461295810237:android:3c8ba706ae87b0171629d4",
+        "android_client_info": {
+          "package_name": "com.example.mindmesh"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDNwyr9JL1hPkS8bDtz9nJ3YM-mmKnR-9E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
