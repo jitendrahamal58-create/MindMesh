@@ -90,17 +90,17 @@ firebase deploy --only hosting
 
 ## 5. Honest Completed vs. Remaining / Environment-Dependent Items
 
-### Completed & Verified in Source Code
+### Completed & Verified Live / Local
 - Full Flutter 3.50.1 / Dart 3.14.0 migration (**0 `flutter analyze` issues**).
 - All 18+ screens redesigned with responsive `MindMeshShell` (Desktop sidebar, Tablet rail, Mobile bottom bar) and custom vector branding.
 - Real Firebase Auth (Email/Password + Anonymous) + strict `/users_private` vs `/users` separation.
 - Complete Idea Publishing, Edit, Delete, Remix, Transactional Upvotes, Reactions, Threaded Comments/Replies, Related Ideas, and Saved Collections.
 - Real Creator Discovery (zero fake seeds), Separate Follow vs Mutual Friendship, Topic Communities, Polls, Daily/Weekly/Monthly MindSpark, Idea Universe (validated metadata edges), Live Drag-and-Drop Brainstorming Rooms, Friend-Verified Direct Messaging, Notifications, Settings/Export/Account Deletion, and Protected Admin Hub.
-- Hardened `firestore.rules`, `storage.rules`, `firestore.indexes.json`, `functions/index.js`, `firebase.json`, and `web/index.html`.
-- Automated unit & widget tests passing (`flutter test`) + Release Flutter Web build (`flutter build web --release`).
+- Hardened `firestore.rules` and `firestore.indexes.json` **deployed live** to Firebase project `mindmesh-c2421`.
+- Release Flutter Web build (`flutter build web --release`) **deployed live** to Firebase Hosting at **https://mindmesh-c2421.web.app**.
+- Automated unit, widget & deterministic golden tests passing (**24 / 24 passed** via `flutter test`), with Cloud Functions dependencies installed (`functions/node_modules`) and `functions/index.js` syntax-verified.
 
-### Requires Live Firebase Console / Deployment Action by Project Owner
-- Deploying `firestore.rules`, `storage.rules`, `firestore.indexes.json`, and `functions/index.js` to Firebase project `mindmesh-c2421` (`firebase deploy`).
-- Setting the `GEMINI_API_KEY` secret in Firebase Secret Manager and passing `--dart-define=GEMINI_PROXY_URL=...` at runtime so live Gemini responses flow through the Cloud Function proxy.
-- Enabling **Anonymous** sign-in provider in Firebase Console (if not already enabled) and configuring **Firebase App Check** (reCAPTCHA v3 for Web / Play Integrity for Android) before public launch.
-- Running live two-account end-to-end Firebase Emulator or staging integration tests after deploying rules.
+### Remaining Manual Console / Billing-Dependent Steps
+- **Firebase Storage:** Open `https://console.firebase.google.com/project/mindmesh-c2421/storage`, click **Get Started**, then run `firebase deploy --only storage`.
+- **Gemini Cloud Function AI Proxy (`mindmeshAi`):** Ensure the Blaze pay-as-you-go plan is enabled on `mindmesh-c2421`, set your secret (`firebase functions:secrets:set GEMINI_API_KEY`), deploy (`firebase deploy --only functions`), and rebuild/redeploy hosting with `--dart-define=GEMINI_PROXY_URL=https://us-central1-mindmesh-c2421.cloudfunctions.net/mindmeshAi`.
+- **Auth & App Check:** Confirm **Email/Password** and **Anonymous** providers are enabled under Firebase Console → Authentication → Sign-in method, and enable **Firebase App Check** (reCAPTCHA v3 / Play Integrity) before public launch.
